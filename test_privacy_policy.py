@@ -114,8 +114,17 @@ class PrivacyPolicyTests(unittest.TestCase):
         self.assertNotIn("roman@example.com", repr(filtered))
         self.assertNotIn("sk-or-v1-", repr(filtered))
 
-    def test_malformed_role_is_scanned_conservatively(self):
+    def test_malformed_role_and_non_dict_messages_fail_closed(self):
         self.assertTrue(contains_personal_data({"role": [], "content": "roman@example.com"}))
+        filtered = filter_external_messages(
+            [
+                "roman@example.com",
+                {"role": "user", "content": "My email is roman@example.com"},
+            ],
+            allow_personal_user_input=True,
+        )
+        self.assertFalse(any(not isinstance(item, dict) for item in filtered))
+        self.assertIn("My email is roman@example.com", repr(filtered))
 
     def test_secret_redaction(self):
         token = "sk-or-v1-123456789012345678901234"
