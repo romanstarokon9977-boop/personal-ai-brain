@@ -95,5 +95,16 @@ class ActionAuditTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
 
 
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "FIFO is not supported")
+    def test_special_file_target_is_rejected_without_blocking(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        os.mkfifo(self.path)
+        result = record_tool_event(
+            "read_file", "AUTO", "policy_auto", "READ_ONLY_ALLOWLIST", "SUCCESS",
+            path=self.path,
+        )
+        self.assertFalse(result["ok"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
