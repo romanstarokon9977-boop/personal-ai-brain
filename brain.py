@@ -58,6 +58,7 @@ import mcp_bridge
 import tool_registry
 import context_manager
 import privacy_policy
+from providers import CallableProviderAdapter, ProviderCapabilities, ProviderRegistry
 import project_context
 import context_personalization
 import self_inspection
@@ -4927,6 +4928,55 @@ def ask_local_model(service, messages, tools=None):
 
 
 
+
+def _openrouter_provider_call(model_id, messages, tools=None, service=None):
+    return ask_model(model_id, messages, tools=tools)
+
+
+def _gemini_provider_call(model_id, messages, tools=None, service=None):
+    return ask_gemini_model(model_id, messages, tools=tools)
+
+
+def _local_provider_call(model_id, messages, tools=None, service=None):
+    return ask_local_model(service, messages, tools=tools)
+
+
+PROVIDER_REGISTRY = ProviderRegistry()
+PROVIDER_REGISTRY.register(
+    "API",
+    CallableProviderAdapter(
+        "openrouter",
+        ProviderCapabilities(
+            supports_tools=True, supports_streaming=False,
+            supports_images=True, is_local=False,
+        ),
+        _openrouter_provider_call,
+    ),
+)
+PROVIDER_REGISTRY.register(
+    "GEMINI",
+    CallableProviderAdapter(
+        "gemini",
+        ProviderCapabilities(
+            supports_tools=True, supports_streaming=False,
+            supports_images=True, is_local=False,
+        ),
+        _gemini_provider_call,
+    ),
+)
+PROVIDER_REGISTRY.register(
+    "LOCAL",
+    CallableProviderAdapter(
+        "llama_cpp",
+        ProviderCapabilities(
+            supports_tools=True, supports_streaming=False,
+            supports_images=False, is_local=True,
+        ),
+        _local_provider_call,
+    ),
+)
+
+
 # ============================================================
 # [18] MODEL CONTROLLER — ЕДИНАЯ ТОЧКА ВЫБОРА МОДЕЛИ
 # ============================================================
@@ -5118,8 +5168,11 @@ def controller_resolve_local(model_name):
 
 
 def is_transient_error(err):
-    """Проверка ошибки на транзиентность (429 или 5xx)."""
-    return str(err).startswith(("429", "HTTP_429", "HTTP_5"))
+    """Проверка нормализованной ошибки на транзиентность."""
+    normalized = str(err).strip().upper()
+    if normalized in {"RATE_LIMIT", "TIMEOUT", "TRANSIENT"}:
+        return True
+    return normalized.startswith(("429", "HTTP_429", "HTTP_5", "LOCAL_HTTP_5"))
 
 
 def controller_execute(route, messages, tools=None):
@@ -5245,10 +5298,8 @@ def controller_execute(route, messages, tools=None):
         local_messages = _sys + _ns[-_keep:]
 
 
-        ok, result = ask_local_model(
-            service,
-            local_messages,
-            tools=tools,
+        ok, result = PROVIDER_REGISTRY.execute(
+            "LOCAL", model_id, local_messages, tools=tools, service=service
         )
 
         _local_health = get_model_stats(model_id)
@@ -5268,13 +5319,13 @@ def controller_execute(route, messages, tools=None):
     if layer in ("API", "GEMINI"):
         attempts = []
         if layer == "GEMINI":
-            ok, result = ask_gemini_model(model_id, messages, tools=tools)
+            ok, result = PROVIDER_REGISTRY.execute("GEMINI", model_id, messages, tools=tools)
             if ok:
                 return True, result
             attempts.append(_controller_attempt_record("GEMINI", model_id, result))
 
             # Внутрислойный каскад Gemini: если 429/5xx, перебираем другие модели Gemini
-            if is_transient_error(result.get("error")):
+            if is_transient_error(result.get("provider_error_code") or result.get("error")):
                 tried_gemini = {str(model_id).strip().lower()}
                 chain = GEMINI_FALLBACK_CHAIN if "GEMINI_FALLBACK_CHAIN" in globals() else list(GEMINI_MODELS.keys())
                 for fb_gemini in chain:
@@ -5283,25 +5334,25 @@ def controller_execute(route, messages, tools=None):
                         continue
                     tried_gemini.add(fb_clean)
                     print("  🔄 Переключаюсь на резервную модель...")
-                    ok_fb, res_fb = ask_gemini_model(fb_gemini, messages, tools=tools)
+                    ok_fb, res_fb = PROVIDER_REGISTRY.execute("GEMINI", fb_gemini, messages, tools=tools)
                     if ok_fb:
                         controller_lock_auto(fb_gemini, "GEMINI")
                         return True, res_fb
                     attempts.append(_controller_attempt_record("GEMINI", fb_gemini, res_fb))
-                    if not is_transient_error(res_fb.get("error")):
+                    if not is_transient_error(res_fb.get("provider_error_code") or res_fb.get("error")):
                         break
 
             # Если ошибка НЕ транзиентная или все Gemini исчерпали квоту
-            if not is_transient_error(result.get("error")):
+            if not is_transient_error(result.get("provider_error_code") or result.get("error")):
                 return False, {**result, "attempts": attempts}
         else:
-            ok, result = ask_model(model_id, messages, tools=tools)
+            ok, result = PROVIDER_REGISTRY.execute("API", model_id, messages, tools=tools)
             if ok:
                 return True, result
             attempts.append(_controller_attempt_record("API", model_id, result))
 
             # Если ошибка НЕ транзиентная (400, 401 и т.д.) — выходим сразу
-            if not is_transient_error(result.get("error")):
+            if not is_transient_error(result.get("provider_error_code") or result.get("error")):
                 return False, {**result, "attempts": attempts}
 
         # PRIMARY получил 429/5xx и исчерпал свой слой — запускаем внешний fallback
@@ -5314,7 +5365,7 @@ def controller_execute(route, messages, tools=None):
             print("  🌐 Переключаюсь на резервный канал...")
             gemini_chain = GEMINI_FALLBACK_CHAIN if "GEMINI_FALLBACK_CHAIN" in globals() else ["gemini-3.7-flash", "gemini-3.5-flash-lite"]
             for g_model in gemini_chain:
-                ok_g, res_g = ask_gemini_model(g_model, messages, tools=tools)
+                ok_g, res_g = PROVIDER_REGISTRY.execute("GEMINI", g_model, messages, tools=tools)
                 if ok_g:
                     controller_lock_auto(g_model, "GEMINI")
                     return True, res_g
@@ -5338,11 +5389,7 @@ def controller_execute(route, messages, tools=None):
             tried.add(fallback_id.lower())
 
             # Резервные модели всегда идут через OpenRouter (ask_model)
-            ok, fallback_result = ask_model(
-                fallback_id,
-                messages,
-                tools=tools,
-            )
+            ok, fallback_result = PROVIDER_REGISTRY.execute("API", fallback_id, messages, tools=tools)
 
             # Первый успешный ответ — сразу фиксируем и выходим
             if ok:
@@ -5351,7 +5398,7 @@ def controller_execute(route, messages, tools=None):
 
             # Если кандидат тоже вернул 429 или 5xx — идём к следующему
             attempts.append(_controller_attempt_record("API", fallback_id, fallback_result))
-            if is_transient_error(fallback_result.get("error")):
+            if is_transient_error(fallback_result.get("provider_error_code") or fallback_result.get("error")):
                 continue
 
         return False, {**result, "attempts": attempts}
@@ -6625,7 +6672,7 @@ def _execute_with_fallback_impl(task, initial_route, messages, max_attempts=3):
             return True, result
 
         last_result = result
-        error = result.get("error", "Неизвестная ошибка")
+        error = result.get("provider_error_code") or result.get("error", "Неизвестная ошибка")
         if error in {"SENSITIVE_DATA_BLOCKED", "PERSONAL_DATA_BLOCKED"}:
             return False, result
         _err_type = classify_error(error)
