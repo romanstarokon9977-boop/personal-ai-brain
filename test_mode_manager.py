@@ -1,5 +1,5 @@
 import unittest
-from mode_manager import filter_tool_definitions, mode_instruction, mode_label, normalize_mode
+from mode_manager import filter_tool_definitions, is_tool_allowed, mode_instruction, mode_label, normalize_mode
 
 
 def tool(name):
