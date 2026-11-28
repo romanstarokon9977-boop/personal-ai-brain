@@ -175,6 +175,47 @@ class TransactionalRestoreTests(unittest.TestCase):
                 self.assertEqual(handle.read(), raw)
         self.assertEqual(os.listdir(self.transactions), [])
 
+    def test_known_android_storage_aliases_are_normalized(self):
+        realpath = os.path.realpath
+        alias_parent = "/data/data/com.termux/files/home"
+        canonical_parent = "/data/user/0/com.termux/files/home"
+
+        def fake_realpath(path):
+            if path == alias_parent:
+                return canonical_parent
+            return realpath(path)
+
+        with mock.patch.object(restore.os.path, "realpath", side_effect=fake_realpath):
+            with mock.patch.object(restore.os.path, "isdir", return_value=True):
+                with mock.patch.object(restore.os.path, "islink", return_value=False):
+                    target = restore._safe_target_path(
+                        "/data/data/com.termux/files/home/tasks.json"
+                    )
+        self.assertEqual(
+            target, "/data/user/0/com.termux/files/home/tasks.json"
+        )
+
+    def test_unrecognized_symlink_parent_remains_rejected(self):
+        realpath = os.path.realpath
+        alias_parent = "/tmp/brain-restore-alias"
+        canonical_parent = "/tmp/attacker-controlled"
+
+        def fake_realpath(path):
+            if path == alias_parent:
+                return canonical_parent
+            return realpath(path)
+
+        with mock.patch.object(restore.os.path, "realpath", side_effect=fake_realpath):
+            with mock.patch.object(restore.os.path, "isdir", return_value=True):
+                with mock.patch.object(restore.os.path, "islink", return_value=False):
+                    with self.assertRaisesRegex(
+                        restore.TransactionalRestoreError,
+                        "RESTORE_TARGET_PARENT_UNSAFE",
+                    ):
+                        restore._safe_target_path(
+                            "/tmp/brain-restore-alias/memory.json"
+                        )
+
     @unittest.skipUnless(hasattr(os, "symlink"), "symlink is not supported")
     def test_symlink_parent_is_rejected_for_restore_targets(self):
         alias = os.path.join(self.root, "alias")
