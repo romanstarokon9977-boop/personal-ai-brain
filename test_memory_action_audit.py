@@ -23,14 +23,8 @@ class MemoryActionAuditTests(unittest.TestCase):
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["kind"], "MEMORY_MUTATION")
             self.assertEqual(rows[0]["tool"], "MEMORY.STORE_WRITE")
+            self.assertEqual(rows[0]["outcome"], "SUCCESS")
             self.assertNotIn("PRIVATE_MEMORY_TEXT", audit_path.read_text(encoding="utf-8"))
-
-
-
-
-
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
 
     def test_failed_memory_write_is_audited_without_payload(self):
         with tempfile.TemporaryDirectory() as root:
@@ -46,3 +40,7 @@ if __name__ == "__main__":
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["outcome"], "FAILED")
             self.assertNotIn("not-json-private-content", audit_path.read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
