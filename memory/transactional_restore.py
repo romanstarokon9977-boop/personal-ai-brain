@@ -72,7 +72,32 @@ def _read_regular(path: str, *, missing_ok: bool = False, max_bytes: int = _MAX_
 def _safe_target_path(path: os.PathLike | str) -> str:
     target = os.path.abspath(os.fspath(path))
     parent = os.path.dirname(target)
-    if not os.path.isdir(parent) or os.path.realpath(parent) != parent:
+    if os.path.islink(target):
+        raise TransactionalRestoreError("RESTORE_TARGET_SYMLINK")
+
+    resolved_parent = os.path.realpath(parent)
+    if resolved_parent != parent:
+        # Android exposes a small number of stable filesystem aliases. Resolve
+        # only exact prefix-preserving mappings; arbitrary symlink redirection
+        # remains rejected.
+        android_aliases = (
+            ("/data/data/com.termux", "/data/user/0/com.termux"),
+            ("/storage/emulated/0", "/mnt/runtime/default/emulated/0"),
+            ("/storage/emulated/0", "/mnt/user/0/primary"),
+        )
+        alias_allowed = False
+        for alias, canonical in android_aliases:
+            if parent == alias or parent.startswith(alias + os.sep):
+                suffix = parent[len(alias):]
+                if resolved_parent == canonical + suffix:
+                    alias_allowed = True
+                    break
+        if not alias_allowed:
+            raise TransactionalRestoreError("RESTORE_TARGET_PARENT_UNSAFE")
+        parent = resolved_parent
+        target = os.path.join(parent, os.path.basename(target))
+
+    if not os.path.isdir(parent):
         raise TransactionalRestoreError("RESTORE_TARGET_PARENT_UNSAFE")
     if os.path.islink(target):
         raise TransactionalRestoreError("RESTORE_TARGET_SYMLINK")
