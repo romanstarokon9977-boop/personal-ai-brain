@@ -169,7 +169,7 @@ def contains_personal_data(value) -> bool:
 
 def contains_personal_user_input(messages) -> bool:
     """Consent applies only to personal data in current user-role messages."""
-    source = messages if isinstance(messages, list) else [messages]
+    source = messages if isinstance(messages, (list, tuple)) else [messages]
     return any(
         isinstance(message, dict)
         and message.get("role") == "user"
@@ -228,7 +228,7 @@ def filter_external_messages(
             continue
         if classification == PERSONAL:
             if (
-                allow_personal_user_input
+                allow_personal_user_input is True
                 and isinstance(message, dict)
                 and message.get("role") == "user"
                 and not _is_private_context_message(message)
