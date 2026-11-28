@@ -2069,7 +2069,7 @@ def show_status():
 def handle_cloud_consent_command(command):
     """Grant or revoke one short-lived consent for current user personal data."""
     if command == "облако разрешить личные данные один раз":
-        state["cloud_sensitive_consent_until"] = time.time() + 120
+        state["cloud_sensitive_consent_until"] = time.monotonic() + 120
         print("\nОдноразовое согласие выдано на 120 секунд до первого внешнего личного запроса.")
         print("Согласие не распространяется на память, историю чатов, навыки и секреты.")
         return {"ok": True, "expires_in": 120}
@@ -7100,7 +7100,7 @@ def execute_with_fallback(task, initial_route, messages, max_attempts=3):
         and personal_user_request
         and isinstance(consent_until, (int, float))
         and not isinstance(consent_until, bool)
-        and consent_until > time.time()
+        and consent_until > time.monotonic()
     )
     if external_request and personal_user_request:
         # Consume even an expired/invalid grant; it can never authorize a later request.
