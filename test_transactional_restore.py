@@ -155,6 +155,35 @@ class TransactionalRestoreTests(unittest.TestCase):
             self.assertEqual(handle.read(), unexpected)
         self.assertTrue(os.path.isdir(self.transactions))
 
+    def test_pre_journal_crash_is_cleaned_without_touching_live_targets(self):
+        changed = self._write_live_changes()
+
+        def crash_before_journal(transaction_dir, journal):
+            raise SystemExit("simulated process termination before journal")
+
+        with mock.patch.object(restore, "_write_journal", side_effect=crash_before_journal):
+            with self.assertRaises(SystemExit):
+                self._restore()
+
+        result = restore.recover_interrupted_restore_transactions(
+            self.memory, self.tasks, self.modules, transaction_root=self.transactions
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["recovered"], 1)
+        for path, raw in changed.items():
+            with open(path, "rb") as handle:
+                self.assertEqual(handle.read(), raw)
+        self.assertEqual(os.listdir(self.transactions), [])
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "symlink is not supported")
+    def test_symlink_parent_is_rejected_for_restore_targets(self):
+        alias = os.path.join(self.root, "alias")
+        os.symlink(self.root, alias)
+        with self.assertRaisesRegex(
+            restore.TransactionalRestoreError, "RESTORE_TARGET_PARENT_UNSAFE"
+        ):
+            restore._safe_target_path(os.path.join(alias, "memory.json"))
+
     def test_backup_without_module_state_does_not_touch_module_store(self):
         no_module_bundle = os.path.join(self.root, "without_modules.pabenc")
         create_encrypted_backup(self.memory, self.tasks, no_module_bundle, self.passphrase)
