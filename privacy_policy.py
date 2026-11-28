@@ -161,6 +161,7 @@ def contains_personal_user_input(messages) -> bool:
     return any(
         isinstance(message, dict)
         and message.get("role") == "user"
+        and not _is_private_context_message(message)
         and contains_personal_data(message)
         for message in source
     )
