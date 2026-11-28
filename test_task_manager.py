@@ -121,6 +121,8 @@ class TaskManagerTests(unittest.TestCase):
         normal = self.manager.create_task("Legacy")
         data = json.loads(self.store.read_text(encoding="utf-8"))
         data["tasks"][-1].pop("priority")
+        data["tasks"][1]["updated_at"] = "2026-01-01T00:00:00+00:00"
+        data["tasks"][2]["updated_at"] = "2026-02-01T00:00:00+00:00"
         self.store.write_text(json.dumps(data), encoding="utf-8")
         listed = self.manager.list_tasks(sort_by_priority=True)
         self.assertEqual([item["id"] for item in listed], [high_new["id"], high_old["id"], normal["id"], low["id"]])
