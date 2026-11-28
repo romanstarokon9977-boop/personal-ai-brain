@@ -93,6 +93,51 @@ class TaskManagerTests(unittest.TestCase):
             self.manager.create_task("Не перезаписывать")
         self.assertEqual(self.store.read_text(encoding="utf-8"), "{broken")
 
+    def test_priority_is_persisted_and_can_be_changed(self):
+        task = self.manager.create_task("Urgent", priority="high")
+        self.assertEqual(task["priority"], "high")
+        updated = self.manager.update_priority(task["id"], "critical")
+        loaded = TaskManager(self.store).get_task(task["id"])
+        self.assertEqual(updated["priority"], "critical")
+        self.assertEqual(loaded["priority"], "critical")
+        self.assertEqual(loaded["history"][-1]["event"], "priority_changed")
+        self.assertEqual(loaded["history"][-1]["priority"], "critical")
+
+    def test_priority_validation_and_completed_task_guard(self):
+        task = self.manager.create_task("Task")
+        for invalid in ("urgent", [], None):
+            with self.assertRaises(TaskManagerError):
+                self.manager.update_priority(task["id"], invalid)
+        with self.assertRaises(TaskManagerError):
+            self.manager.create_task("Bad priority", priority="urgent")
+        self.manager.complete_task(task["id"])
+        with self.assertRaisesRegex(TaskManagerError, "завершённой"):
+            self.manager.update_priority(task["id"], "high")
+
+    def test_priority_sorted_listing_and_legacy_default(self):
+        low = self.manager.create_task("Low", priority="low")
+        high_old = self.manager.create_task("High old", priority="high")
+        high_new = self.manager.create_task("High new", priority="high")
+        normal = self.manager.create_task("Legacy")
+        data = json.loads(self.store.read_text(encoding="utf-8"))
+        data["tasks"][-1].pop("priority")
+        self.store.write_text(json.dumps(data), encoding="utf-8")
+        listed = self.manager.list_tasks(sort_by_priority=True)
+        self.assertEqual([item["id"] for item in listed], [high_new["id"], high_old["id"], normal["id"], low["id"]])
+        self.assertEqual(self.manager.get_task(normal["id"])["priority"], "normal")
+        persisted = json.loads(self.store.read_text(encoding="utf-8"))
+        self.assertNotIn("priority", persisted["tasks"][-1])
+
+    def test_invalid_stored_priority_is_rejected_without_overwrite(self):
+        self.manager.create_task("Existing")
+        data = json.loads(self.store.read_text(encoding="utf-8"))
+        data["tasks"][0]["priority"] = ["critical"]
+        self.store.write_text(json.dumps(data), encoding="utf-8")
+        before = self.store.read_text(encoding="utf-8")
+        with self.assertRaises(TaskManagerError):
+            self.manager.list_tasks()
+        self.assertEqual(self.store.read_text(encoding="utf-8"), before)
+
     def test_empty_title_is_rejected(self):
         with self.assertRaises(TaskManagerError):
             self.manager.create_task("   ")
