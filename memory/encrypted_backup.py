@@ -163,7 +163,7 @@ def _validate_tasks(raw: bytes) -> None:
         data = json.loads(raw.decode("utf-8"))
     except Exception as exc:
         raise EncryptedBackupError("TASK_SCHEMA_INVALID") from exc
-    if not isinstance(data, dict) or data.get("schema_version") != 1:
+    if not isinstance(data, dict) or type(data.get("schema_version")) is not int or data.get("schema_version") != 1:
         raise EncryptedBackupError("TASK_SCHEMA_INVALID")
     tasks = data.get("tasks")
     if not isinstance(tasks, list):
@@ -188,6 +188,7 @@ def _validate_modules(raw: bytes) -> None:
     if (
         not isinstance(data, dict)
         or set(data) != {"version", "updated_at", "disabled"}
+        or type(data.get("version")) is not int
         or data.get("version") != 1
         or not isinstance(data.get("updated_at"), str)
         or not data.get("updated_at")
