@@ -139,5 +139,11 @@ class IntegrityAuditTests(unittest.TestCase):
             verify_snapshot(snapshot, self.backups)
 
 
+    def test_boolean_schema_versions_are_rejected(self):
+        self.assertFalse(validate_memory_payload(b'{"version":true,"entries":[]}'))
+        self.assertFalse(validate_task_payload(b'{"schema_version":true,"tasks":[]}'))
+        self.assertFalse(validate_module_state(b'{"version":true,"updated_at":"now","disabled":[]}'))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
