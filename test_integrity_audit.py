@@ -102,6 +102,29 @@ class IntegrityAuditTests(unittest.TestCase):
         self.assertEqual(set(os.listdir(self.root)), before)
         self.assertEqual(report["status"], "WARNING")  # no trusted code baseline yet
 
+    def test_missing_module_state_is_expected_first_run(self):
+        self._write_json(self.memory, {"version": 2, "entries": []})
+        self._write_json(self.tasks, {"schema_version": 1, "tasks": []})
+        for name in ("brain.py", "tool_registry.py", "verifier.py", "task_manager.py", "module_manager.py", "self_inspection.py"):
+            with open(os.path.join(self.project, name), "w", encoding="utf-8") as handle:
+                handle.write("# test")
+        os.makedirs(os.path.join(self.project, "memory"))
+        with open(os.path.join(self.project, "memory", "memory_core.py"), "w", encoding="utf-8") as handle:
+            handle.write("# test")
+
+        report = collect_integrity_report(
+            project_root=self.project, memory_file=self.memory, task_file=self.tasks,
+            module_state_file=self.modules, backup_dir=self.backups,
+        )
+
+        module_state = next(item for item in report["files"] if item["label"] == "module_state")
+        self.assertEqual(module_state["status"], "MISSING")
+        self.assertNotIn("RUNTIME_STORE_MISSING", report["warnings"])
+        self.assertIn("CODE_BASELINE_NOT_CONFIGURED", report["warnings"])
+        self.assertEqual(report["status"], "WARNING")
+        self.assertTrue(report["read_only"])
+        self.assertFalse(os.path.exists(self.modules))
+
     def test_missing_backup_directory_is_warning_not_mutation(self):
         result = inspect_backup_directory(self.backups)
         self.assertEqual(result["status"], "NO_BACKUP_DIRECTORY")
