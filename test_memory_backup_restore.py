@@ -90,5 +90,16 @@ class MemoryBackupRestoreTests(unittest.TestCase):
         self.assertFalse(os.path.exists(self.backup_dir))
 
 
+    def test_backup_directory_is_private_and_boolean_version_is_invalid(self):
+        from memory.backup_restore import _validate_payload
+        import stat
+        with self.assertRaisesRegex(MemoryBackupError, "BACKUP_STRUCTURE_INVALID"):
+            _validate_payload(b'{"version":true,"entries":[]}')
+        self._write_memory([{"id": "one", "text": "private"}])
+        create_snapshot(self.memory_file, self.backup_dir)
+        if os.name == "posix":
+            self.assertEqual(stat.S_IMODE(os.stat(self.backup_dir).st_mode), 0o700)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
