@@ -107,5 +107,14 @@ class EncryptedBackupTests(unittest.TestCase):
             _validate_modules(b'{"version":true,"updated_at":"now","disabled":[]}')
 
 
+    @unittest.skipUnless(hasattr(os, "symlink"), "symlink is not supported")
+    def test_source_symlink_is_rejected(self):
+        from memory.encrypted_backup import _read_source
+        link = os.path.join(self.root, "memory-link.json")
+        os.symlink(self.memory, link)
+        with self.assertRaisesRegex(EncryptedBackupError, "SYMLINK|UNREADABLE"):
+            _read_source(link, "MEMORY")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
