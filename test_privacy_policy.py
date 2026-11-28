@@ -10,6 +10,8 @@ from privacy_policy import (
     filter_external_messages,
     private_context_allowed,
     redact_secrets,
+    contains_personal_data,
+    contains_personal_user_input,
 )
 
 
@@ -57,6 +59,63 @@ class PrivacyPolicyTests(unittest.TestCase):
         self.assertNotIn("private fact", str(result))
         self.assertNotIn("not for export", str(result))
         self.assertIn("privacy_boundary", str(result))
+
+    def test_personal_identifiers_and_private_phrases_are_detected(self):
+        samples = (
+            "Contact me at roman@example.com",
+            "My home address is 12 Main Street",
+            "Мой номер телефона: +380 67 123 45 67",
+            "UA123456789012345678901234567",
+            "Мой диагноз: ...",
+            "Дата рождения: 01.01.1990",
+        )
+        for sample in samples:
+            with self.subTest(sample=sample):
+                self.assertTrue(contains_personal_data(sample))
+        self.assertEqual(
+            classify_message({"role": "system", "content": "My home address is 12 Main Street"}),
+            PERSONAL,
+        )
+        self.assertEqual(
+            classify_message({"role": "user", "content": "ordinary question"}),
+            USER_INPUT,
+        )
+
+    def test_personal_user_consent_never_releases_assistant_tool_or_system_data(self):
+        messages = [
+            {"role": "user", "content": "My email is roman@example.com"},
+            {"role": "assistant", "content": "My diagnosis is private"},
+            {"role": "tool", "content": "UA123456789012345678901234567"},
+            {"role": "system", "content": "My home address is 12 Main Street"},
+            {"role": "system", "name": "memory", "content": "private fact"},
+        ]
+        self.assertTrue(contains_personal_user_input(messages))
+        filtered = filter_external_messages(messages, allow_personal_user_input=True)
+        self.assertEqual(len([m for m in filtered if m.get("role") == "user"]), 1)
+        rendered = repr(filtered)
+        self.assertIn("roman@example.com", rendered)
+        self.assertNotIn("My diagnosis", rendered)
+        self.assertNotIn("UA123456789012345678901234567", rendered)
+        self.assertNotIn("My home address", rendered)
+        self.assertNotIn("private fact", rendered)
+
+    def test_assistant_or_tool_personal_data_does_not_count_as_user_consent(self):
+        self.assertFalse(contains_personal_user_input([
+            {"role": "user", "content": "ordinary request"},
+            {"role": "assistant", "content": "My diagnosis is private"},
+            {"role": "tool", "content": "Contact roman@example.com"},
+        ]))
+
+    def test_secret_stays_blocked_even_with_personal_consent(self):
+        messages = [
+            {"role": "user", "content": "My email is roman@example.com and OPENROUTER_API_KEY=sk-or-v1-123456789012345678901234"}
+        ]
+        filtered = filter_external_messages(messages, allow_personal_user_input=True)
+        self.assertNotIn("roman@example.com", repr(filtered))
+        self.assertNotIn("sk-or-v1-", repr(filtered))
+
+    def test_malformed_role_is_scanned_conservatively(self):
+        self.assertTrue(contains_personal_data({"role": [], "content": "roman@example.com"}))
 
     def test_secret_redaction(self):
         token = "sk-or-v1-123456789012345678901234"
