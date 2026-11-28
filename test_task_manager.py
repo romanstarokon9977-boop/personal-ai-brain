@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from task_manager import TaskManager, TaskManagerError
 
@@ -11,8 +12,14 @@ class TaskManagerTests(unittest.TestCase):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.store = Path(self.temp_dir.name) / "tasks.json"
         self.manager = TaskManager(self.store)
+        self.audit_patcher = patch(
+            "action_audit._DEFAULT_PATH",
+            str(Path(self.temp_dir.name) / "audit.jsonl"),
+        )
+        self.audit_patcher.start()
 
     def tearDown(self):
+        self.audit_patcher.stop()
         self.temp_dir.cleanup()
 
     def test_create_and_persist_task(self):
