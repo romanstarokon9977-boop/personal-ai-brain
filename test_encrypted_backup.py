@@ -99,5 +99,13 @@ class EncryptedBackupTests(unittest.TestCase):
             decrypt_backup_to_directory(self.export, staging, "correct horse battery staple")
 
 
+    def test_boolean_schema_versions_are_rejected(self):
+        from memory.encrypted_backup import _validate_tasks, _validate_modules
+        with self.assertRaisesRegex(EncryptedBackupError, "TASK_SCHEMA_INVALID"):
+            _validate_tasks(b'{"schema_version":true,"tasks":[]}')
+        with self.assertRaisesRegex(EncryptedBackupError, "MODULE_STATE_SCHEMA_INVALID"):
+            _validate_modules(b'{"version":true,"updated_at":"now","disabled":[]}')
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
