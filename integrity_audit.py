@@ -218,8 +218,13 @@ def collect_integrity_report(
     ]
     backups = inspect_backup_directory(backup_dir)
     all_files = files + stores
+    # Critical code files must exist and be readable. Missing runtime stores
+    # remain warnings because a first-run Brain may not have created them yet.
     failures = [
-        item for item in all_files
+        item for item in files
+        if item["status"] != "OK"
+    ] + [
+        item for item in stores
         if item["status"] not in {"OK", "MISSING"}
     ]
     missing_stores = [
