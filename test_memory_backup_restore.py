@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from memory.backup_restore import (
     MemoryBackupError,
@@ -59,6 +60,27 @@ class MemoryBackupRestoreTests(unittest.TestCase):
         self.assertGreaterEqual(len(snapshots), 2)
         for name in snapshots:
             self.assertTrue(os.path.isfile(os.path.join(self.backup_dir, name + ".sha256")))
+
+    def test_restore_rejects_snapshot_changed_after_initial_verification(self):
+        self._write_memory([{"id": "backup", "text": "trusted snapshot"}])
+        snapshot = create_snapshot(self.memory_file, self.backup_dir)
+        self._write_memory([{"id": "current", "text": "must remain"}])
+
+        original_verify = verify_snapshot
+
+        def verify_then_tamper(path, directory):
+            verified = original_verify(path, directory)
+            with open(path, "ab") as handle:
+                handle.write(b"tampered after verification")
+            return verified
+
+        with mock.patch("memory.backup_restore.verify_snapshot", side_effect=verify_then_tamper):
+            with self.assertRaisesRegex(
+                MemoryBackupError, "BACKUP_CHANGED_AFTER_VERIFICATION"
+            ):
+                restore_snapshot(self.memory_file, snapshot, self.backup_dir)
+
+        self.assertEqual(self._read_memory()["entries"][0]["id"], "current")
 
     def test_restore_can_repair_corrupt_current_file(self):
         self._write_memory([{"id": "valid", "text": "known good"}])

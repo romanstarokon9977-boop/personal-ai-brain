@@ -168,5 +168,17 @@ class IntegrityAuditTests(unittest.TestCase):
         self.assertFalse(validate_module_state(b'{"version":true,"updated_at":"now","disabled":[]}'))
 
 
+    def test_symlinked_backup_directory_is_rejected_even_when_empty(self):
+        target = os.path.join(self.root, "real_backups")
+        os.makedirs(target)
+        os.symlink(target, self.backups)
+
+        result = inspect_backup_directory(self.backups)
+
+        self.assertEqual(result["status"], "UNSAFE_BACKUP_DIRECTORY")
+        self.assertEqual(result["snapshot_count"], 0)
+        self.assertEqual(result["verified_count"], 0)
+        self.assertEqual(result["invalid_count"], 0)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

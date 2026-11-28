@@ -154,6 +154,11 @@ def inspect_backup_directory(backup_dir: str) -> dict:
         "invalid_count": 0,
         "orphan_manifest_count": 0,
     }
+    # Check the directory entry itself before isdir(), which follows symlinks.
+    # A symlink to an empty directory must not be misreported as NO_SNAPSHOTS.
+    if os.path.islink(backup_dir):
+        result["status"] = "UNSAFE_BACKUP_DIRECTORY"
+        return result
     if not os.path.isdir(backup_dir):
         result["status"] = "NO_BACKUP_DIRECTORY"
         return result
