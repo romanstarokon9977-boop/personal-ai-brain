@@ -52,7 +52,9 @@ def private_context_allowed(layer: str) -> bool:
     return privacy_policy.private_context_allowed(layer)
 
 
-def enforce_private_context_boundary(messages: list[dict], layer: str) -> list[dict]:
+def enforce_private_context_boundary(
+    messages: list[dict], layer: str, *, allow_personal_user_input: bool = False
+) -> list[dict]:
     """Strip locally sourced context before any non-local model request.
 
     This is a second boundary at the final model-dispatch layer. It protects
@@ -62,7 +64,9 @@ def enforce_private_context_boundary(messages: list[dict], layer: str) -> list[d
     if private_context_allowed(layer):
         return safe_messages
 
-    filtered = privacy_policy.filter_external_messages(safe_messages)
+    filtered = privacy_policy.filter_external_messages(
+        safe_messages, allow_personal_user_input=allow_personal_user_input
+    )
     if not any(
         isinstance(message, dict)
         and message.get("role") == "system"

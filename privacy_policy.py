@@ -47,6 +47,38 @@ _SECRET_PATTERNS = (
     ),
     re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{24,}", re.IGNORECASE),
 )
+
+_PERSONAL_PATTERNS = (
+    re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE),
+    re.compile(
+        r"(?<!\w)(?:\+?380[\s().-]*\d{2}[\s().-]*\d{3}[\s().-]*\d{2}[\s().-]*\d{2}"
+        r"|0\d{2}[\s().-]*\d{3}[\s().-]*\d{2}[\s().-]*\d{2})(?!\w)"
+    ),
+    re.compile(r"\bUA\d{27}\b", re.IGNORECASE),
+    re.compile(r"\b(?:home|residential|private)\s+address\b", re.IGNORECASE),
+    re.compile(
+        r"\b(?:passport number|passport details|tax id|national id|bank account number|"
+        r"account number|credit card number|date of birth|social security number|"
+        r"medical record|my diagnosis|diagnosed with|my medication|my salary|"
+        r"my bank account|my home address|my phone number|my email address|my income)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:домашний адрес|номер паспорта|паспортные данные|ИНН|РНОКПП|ІПН|"
+        r"номер телефона|номер телефону|дата рождения|дата народження|"
+        r"банковский счет|банківський рахунок|номер рахунку|номер рахунка|"
+        r"номер карты|номер картки|мой диагноз|моя болезнь|мои лекарства|"
+        r"моя зарплата|мой адрес|адрес проживания|мій діагноз|мої ліки|"
+        r"моя зарплата|моя адреса)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:вул(?:иця)?\.?|улица|ул\.|проспект|провулок|переулок|"
+        r"будинок|дом|квартира|індекс|почтовый индекс)\s+\S+",
+        re.IGNORECASE,
+    ),
+)
+
 _MAX_SCAN_CHARS = 256_000
 _MAX_SCAN_DEPTH = 8
 
@@ -99,6 +131,51 @@ def redact_secrets(value: str) -> str:
     return result[:_MAX_SCAN_CHARS]
 
 
+
+def _personal_payload_strings(value, depth: int = 0) -> Iterator[Optional[str]]:
+    # Scan every string-bearing field, regardless of message role or metadata.
+    yield from _strings(value, depth)
+
+
+def contains_personal_data(value) -> bool:
+    """Detect common personal identifiers and private-data phrases; fail closed on limits."""
+    scanned = 0
+    for text in _personal_payload_strings(value):
+        if text is None:
+            return True
+        remaining = _MAX_SCAN_CHARS - scanned
+        if remaining <= 0 or len(text) > remaining:
+            return True
+        scanned += len(text)
+        if any(pattern.search(text) for pattern in _PERSONAL_PATTERNS):
+            return True
+    return False
+
+
+def contains_personal_user_input(messages) -> bool:
+    """Consent applies only to personal data in current user-role messages."""
+    source = messages if isinstance(messages, (list, tuple)) else [messages]
+    return any(
+        isinstance(message, dict)
+        and message.get("role") == "user"
+        and not _is_private_context_message(message)
+        and contains_personal_data(message)
+        for message in source
+    )
+
+
+def _is_private_context_message(message: dict) -> bool:
+    name = message.get("name")
+    if isinstance(name, str) and (name in _PRIVATE_NAMES or name in _SECRET_NAMES):
+        return True
+    content = message.get("content", "")
+    return (
+        message.get("role") == "system"
+        and isinstance(content, str)
+        and any(marker in content for marker in _PRIVATE_MARKERS)
+    )
+
+
 def classify_message(message: dict) -> str:
     """Classify a message by trusted structural metadata and known markers."""
     if not isinstance(message, dict):
@@ -111,25 +188,43 @@ def classify_message(message: dict) -> str:
         return SECRET
     if isinstance(name, str) and name in _PRIVATE_NAMES:
         return PERSONAL
-    if isinstance(name, str) and name in _PUBLIC_NAMES:
-        return PUBLIC
     content = message.get("content", "")
     if role == "system" and isinstance(content, str) and any(
         marker in content for marker in _PRIVATE_MARKERS
     ):
         return PERSONAL
+    if contains_personal_data(message):
+        return PERSONAL
+    if isinstance(name, str) and name in _PUBLIC_NAMES:
+        return PUBLIC
     if role == "user":
         return USER_INPUT
     return INTERNAL
 
 
-def filter_external_messages(messages: list[dict]) -> list[dict]:
-    """Remove personal/secret messages and add a non-sensitive boundary notice."""
+def filter_external_messages(
+    messages: list[dict], *, allow_personal_user_input: bool = False
+) -> list[dict]:
+    """Remove private context and secrets; consent only releases current user input."""
     source = list(messages) if isinstance(messages, list) else []
-    filtered = [
-        message for message in source
-        if classify_message(message) not in {PERSONAL, SECRET}
-    ]
+    filtered = []
+    for message in source:
+        if not isinstance(message, dict):
+            # Unknown message shapes are not safe to forward to an external API.
+            continue
+        classification = classify_message(message)
+        if classification == SECRET:
+            continue
+        if classification == PERSONAL:
+            if (
+                allow_personal_user_input is True
+                and isinstance(message, dict)
+                and message.get("role") == "user"
+                and not _is_private_context_message(message)
+            ):
+                filtered.append(message)
+            continue
+        filtered.append(message)
     removed = len(filtered) != len(source)
     if not any(
         isinstance(message, dict)
