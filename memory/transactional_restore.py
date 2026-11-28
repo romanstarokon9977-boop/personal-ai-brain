@@ -96,7 +96,10 @@ def _safe_target_path(path: os.PathLike | str) -> str:
     target = os.path.abspath(os.fspath(path))
     if os.path.islink(target):
         raise TransactionalRestoreError("RESTORE_TARGET_SYMLINK")
-    parent = _normalize_known_android_path(os.path.dirname(target))
+    try:
+        parent = _normalize_known_android_path(os.path.dirname(target))
+    except TransactionalRestoreError as exc:
+        raise TransactionalRestoreError("RESTORE_TARGET_PARENT_UNSAFE") from exc
     if not os.path.isdir(parent):
         raise TransactionalRestoreError("RESTORE_TARGET_PARENT_UNSAFE")
     target = os.path.join(parent, os.path.basename(target))
@@ -106,7 +109,10 @@ def _safe_target_path(path: os.PathLike | str) -> str:
 
 
 def _ensure_private_root(root: str) -> str:
-    absolute = _normalize_known_android_path(root)
+    try:
+        absolute = _normalize_known_android_path(root)
+    except TransactionalRestoreError as exc:
+        raise TransactionalRestoreError("RESTORE_TRANSACTION_ROOT_UNSAFE") from exc
     parent = os.path.dirname(absolute)
     os.makedirs(parent, mode=0o700, exist_ok=True)
     if os.path.realpath(parent) != parent:
