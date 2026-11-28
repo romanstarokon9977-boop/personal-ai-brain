@@ -198,8 +198,14 @@ def verify_snapshot(backup_file: str, backup_dir: str) -> dict:
 def restore_snapshot(memory_file: str, backup_file: str, backup_dir: str, keep: int = 10) -> dict:
     """Verify first, snapshot the current valid target, then atomically restore."""
     verified = verify_snapshot(backup_file, backup_dir)
-    with open(backup_file, "rb") as handle:
-        raw = handle.read()
+    # Re-open without following a final-component symlink and verify the exact
+    # bytes again before any live memory mutation. The backup may change between
+    # the initial verification and this read.
+    raw = _read_regular_file(
+        verified["backup_file"], "BACKUP_FILE", MAX_BACKUP_BYTES
+    )
+    if _sha256(raw) != verified["sha256"]:
+        raise MemoryBackupError("BACKUP_CHANGED_AFTER_VERIFICATION")
     payload = _validate_payload(raw)
 
     if os.path.exists(memory_file):
