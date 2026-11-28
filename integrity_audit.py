@@ -30,7 +30,7 @@ def _json_payload(raw: bytes):
 
 def validate_memory_payload(raw: bytes) -> bool:
     data = _json_payload(raw)
-    if not isinstance(data, dict) or data.get("version") not in (1, 2):
+    if not isinstance(data, dict) or type(data.get("version")) is not int or data.get("version") not in (1, 2):
         return False
     entries = data.get("entries")
     if not isinstance(entries, list):
@@ -49,7 +49,7 @@ def validate_memory_payload(raw: bytes) -> bool:
 
 def validate_task_payload(raw: bytes) -> bool:
     data = _json_payload(raw)
-    if not isinstance(data, dict) or data.get("schema_version") != 1:
+    if not isinstance(data, dict) or type(data.get("schema_version")) is not int or data.get("schema_version") != 1:
         return False
     tasks = data.get("tasks")
     if not isinstance(tasks, list):
@@ -73,7 +73,7 @@ def validate_module_state(raw: bytes) -> bool:
         return False
     if set(data) != {"version", "updated_at", "disabled"}:
         return False
-    if data.get("version") != 1:
+    if type(data.get("version")) is not int or data.get("version") != 1:
         return False
     if not isinstance(data.get("updated_at"), str) or not data["updated_at"]:
         return False
