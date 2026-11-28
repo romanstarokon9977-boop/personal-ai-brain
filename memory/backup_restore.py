@@ -9,6 +9,10 @@ import tempfile
 import time
 
 
+MAX_BACKUP_BYTES = 64 * 1024 * 1024
+MAX_MANIFEST_BYTES = 512
+
+
 class MemoryBackupError(Exception):
     """A memory snapshot is missing, corrupt, unsafe, or cannot be restored."""
 
@@ -71,18 +75,33 @@ def _write_atomic(path: str, content: bytes) -> None:
 
 def create_snapshot(memory_file: str, backup_dir: str, keep: int = 10) -> str:
     """Create a JSON-valid snapshot with a SHA-256 sidecar before a memory write."""
+    if os.path.islink(memory_file):
+        raise MemoryBackupError("MEMORY_SOURCE_SYMLINK_REJECTED")
     if not os.path.isfile(memory_file):
         raise MemoryBackupError("MEMORY_SOURCE_MISSING")
     try:
+        source_stat = os.stat(memory_file, follow_symlinks=False)
+        if not stat.S_ISREG(source_stat.st_mode):
+            raise MemoryBackupError("MEMORY_SOURCE_NOT_REGULAR")
+        if source_stat.st_size > MAX_BACKUP_BYTES:
+            raise MemoryBackupError("MEMORY_SOURCE_TOO_LARGE")
         with open(memory_file, "rb") as handle:
-            raw = handle.read()
+            raw = handle.read(MAX_BACKUP_BYTES + 1)
+        if len(raw) > MAX_BACKUP_BYTES:
+            raise MemoryBackupError("MEMORY_SOURCE_TOO_LARGE")
         _validate_payload(raw)
     except MemoryBackupError:
         raise
     except Exception as exc:
         raise MemoryBackupError("MEMORY_SOURCE_READ_FAILED") from exc
 
-    os.makedirs(backup_dir, exist_ok=True)
+    if os.path.islink(backup_dir):
+        raise MemoryBackupError("BACKUP_DIRECTORY_SYMLINK")
+    os.makedirs(backup_dir, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(backup_dir, 0o700)
+    except OSError:
+        pass
     stamp = time.strftime("%Y%m%d_%H%M%S")
     name = f"brain_memory_{stamp}.json"
     target = os.path.join(backup_dir, name)
@@ -136,17 +155,25 @@ def verify_snapshot(backup_file: str, backup_dir: str) -> dict:
     if not target.endswith(".json") or not os.path.isfile(target):
         raise MemoryBackupError("BACKUP_FILE_NOT_FOUND")
     try:
-        if not stat.S_ISREG(os.stat(target, follow_symlinks=False).st_mode):
+        snapshot_stat = os.stat(target, follow_symlinks=False)
+        manifest_stat = os.stat(target + ".sha256", follow_symlinks=False)
+        if snapshot_stat.st_size > MAX_BACKUP_BYTES:
+            raise MemoryBackupError("BACKUP_FILE_TOO_LARGE")
+        if manifest_stat.st_size > MAX_MANIFEST_BYTES:
+            raise MemoryBackupError("BACKUP_MANIFEST_TOO_LARGE")
+        if not stat.S_ISREG(snapshot_stat.st_mode):
             raise MemoryBackupError("BACKUP_FILE_NOT_REGULAR")
-        if not stat.S_ISREG(os.stat(target + ".sha256", follow_symlinks=False).st_mode):
+        if not stat.S_ISREG(manifest_stat.st_mode):
             raise MemoryBackupError("BACKUP_MANIFEST_NOT_REGULAR")
     except OSError as exc:
         raise MemoryBackupError("BACKUP_FILE_OR_MANIFEST_UNAVAILABLE") from exc
     try:
         with open(target, "rb") as handle:
-            raw = handle.read()
+            raw = handle.read(MAX_BACKUP_BYTES + 1)
         with open(target + ".sha256", "r", encoding="utf-8") as handle:
-            line = handle.read().strip()
+            line = handle.read(MAX_MANIFEST_BYTES + 1).strip()
+        if len(raw) > MAX_BACKUP_BYTES or len(line) > MAX_MANIFEST_BYTES:
+            raise MemoryBackupError("BACKUP_FILE_TOO_LARGE")
     except Exception as exc:
         raise MemoryBackupError("BACKUP_OR_MANIFEST_READ_FAILED") from exc
     parts = line.split()
