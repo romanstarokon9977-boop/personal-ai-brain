@@ -64,7 +64,7 @@ class ActionAuditTests(unittest.TestCase):
         self.assertFalse(os.path.exists(self.path))
 
 
-    def test_rejects_symlink_and_hardlink_targets(self):
+    def test_rejects_symlink_targets(self):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         target = os.path.join(self.root, "private_target")
         with open(target, "w", encoding="utf-8") as handle:
@@ -75,15 +75,26 @@ class ActionAuditTests(unittest.TestCase):
             path=self.path,
         )
         self.assertFalse(result["ok"])
-        self.assertEqual(open(target, encoding="utf-8").read(), "do-not-modify")
-        os.unlink(self.path)
-        os.link(target, self.path)
+        with open(target, encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), "do-not-modify")
+
+    @unittest.skipUnless(hasattr(os, "link"), "hard links are not supported by this Python build")
+    def test_rejects_hardlink_targets(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        target = os.path.join(self.root, "private_target")
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write("do-not-modify")
+        try:
+            os.link(target, self.path)
+        except (NotImplementedError, OSError) as exc:
+            self.skipTest(f"hard links are unavailable on this filesystem: {exc}")
         result = record_tool_event(
             "read_file", "AUTO", "policy_auto", "READ_ONLY_ALLOWLIST", "SUCCESS",
             path=self.path,
         )
         self.assertFalse(result["ok"])
-        self.assertEqual(open(target, encoding="utf-8").read(), "do-not-modify")
+        with open(target, encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), "do-not-modify")
 
     def test_restrictive_directory_and_file_permissions(self):
         result = record_tool_event(
