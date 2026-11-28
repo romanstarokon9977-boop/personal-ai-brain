@@ -29,3 +29,22 @@
 ## Тесты
 
 `test_privacy_policy.py` проверяет классификацию, фильтрацию, secret detection, redaction и fail-closed ограничения. `test_cpa_privacy.py` проверяет запрет публикации секретоподобного содержимого и отсутствие Telegram bot token в ошибках.
+
+
+## Personal-data routing consent
+
+Credential-like secrets are always blocked from external providers. Common
+personal identifiers and sensitive personal details (for example, contact
+details, home addresses, financial identifiers and personal health details)
+are blocked from external providers by default.
+
+For a single request, the operator may run the command:
+облако разрешить личные данные один раз
+
+The next external request containing detected personal data may use the cloud
+for up to two minutes. The consent is consumed by that request and scoped to its
+fallback chain. It does not permit secrets and does not release private memory,
+chat recall or user-authored skills.
+
+A LOCAL route does not consume cloud consent. If a LOCAL route fails, the
+existing local-to-remote fallback guard still prevents a silent cloud transfer.

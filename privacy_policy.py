@@ -47,6 +47,37 @@ _SECRET_PATTERNS = (
     ),
     re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{24,}", re.IGNORECASE),
 )
+
+_PERSONAL_PATTERNS = (
+    re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE),
+    re.compile(
+        r"(?<!\w)(?:\+?380[\s().-]*\d{2}[\s().-]*\d{3}[\s().-]*\d{2}[\s().-]*\d{2}"
+        r"|0\d{2}[\s().-]*\d{3}[\s().-]*\d{2}[\s().-]*\d{2})(?!\w)"
+    ),
+    re.compile(r"\bUA\d{27}\b", re.IGNORECASE),
+    re.compile(r"\b(?:home|residential|private)\s+address\b", re.IGNORECASE),
+    re.compile(
+        r"\b(?:passport number|passport details|tax id|national id|bank account number|"
+        r"account number|credit card number|date of birth|social security number|"
+        r"medical record|my diagnosis|diagnosed with|my medication|my salary|"
+        r"my bank account|my home address|my phone number|my email address)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:домашний адрес|номер паспорта|паспортные данные|ИНН|РНОКПП|ІПН|"
+        r"номер телефона|номер телефону|дата рождения|дата народження|"
+        r"банковский счет|банківський рахунок|номер карты|номер картки|"
+        r"мой диагноз|моя болезнь|мои лекарства|моя зарплата|мой адрес|"
+        r"мій діагноз|мої ліки|моя зарплата|моя адреса)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:вул(?:иця)?\.?|улица|ул\.|проспект|провулок|переулок|"
+        r"будинок|дом|квартира|індекс|почтовый индекс)\s+\S+",
+        re.IGNORECASE,
+    ),
+)
+
 _MAX_SCAN_CHARS = 256_000
 _MAX_SCAN_DEPTH = 8
 
@@ -99,6 +130,50 @@ def redact_secrets(value: str) -> str:
     return result[:_MAX_SCAN_CHARS]
 
 
+def _personal_payload_strings(value, depth: int = 0) -> Iterator[Optional[str]]:
+    if depth > _MAX_SCAN_DEPTH:
+        yield None
+        return
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        role = value.get("role")
+        if role in {"user", "assistant", "tool"}:
+            yield from _strings(value.get("content", ""), depth + 1)
+            yield from _strings(value.get("tool_calls", []), depth + 1)
+        elif role is None:
+            yield from _strings(value, depth + 1)
+    elif isinstance(value, (list, tuple)):
+        for child in value:
+            yield from _personal_payload_strings(child, depth + 1)
+
+
+def contains_personal_data(value) -> bool:
+    """Detect common personal identifiers and private-data phrases in message payloads."""
+    scanned = 0
+    for text in _personal_payload_strings(value):
+        if text is None:
+            return True
+        remaining = _MAX_SCAN_CHARS - scanned
+        if remaining <= 0 or len(text) > remaining:
+            return True
+        scanned += len(text)
+        if any(pattern.search(text) for pattern in _PERSONAL_PATTERNS):
+            return True
+    return False
+
+
+def _is_private_context_message(message: dict) -> bool:
+    if message.get("name") in _PRIVATE_NAMES or message.get("name") in _SECRET_NAMES:
+        return True
+    content = message.get("content", "")
+    return (
+        message.get("role") == "system"
+        and isinstance(content, str)
+        and any(marker in content for marker in _PRIVATE_MARKERS)
+    )
+
+
 def classify_message(message: dict) -> str:
     """Classify a message by trusted structural metadata and known markers."""
     if not isinstance(message, dict):
@@ -118,18 +193,29 @@ def classify_message(message: dict) -> str:
         marker in content for marker in _PRIVATE_MARKERS
     ):
         return PERSONAL
+    if role in {"user", "assistant", "tool"} and contains_personal_data(message):
+        return PERSONAL
     if role == "user":
         return USER_INPUT
     return INTERNAL
 
 
-def filter_external_messages(messages: list[dict]) -> list[dict]:
-    """Remove personal/secret messages and add a non-sensitive boundary notice."""
+def filter_external_messages(
+    messages: list[dict], *, allow_personal_user_input: bool = False
+) -> list[dict]:
+    """Remove private context and secrets; personal payloads require explicit consent."""
+
     source = list(messages) if isinstance(messages, list) else []
-    filtered = [
-        message for message in source
-        if classify_message(message) not in {PERSONAL, SECRET}
-    ]
+    filtered = []
+    for message in source:
+        classification = classify_message(message)
+        if classification == SECRET:
+            continue
+        if classification == PERSONAL:
+            if allow_personal_user_input and not _is_private_context_message(message):
+                filtered.append(message)
+            continue
+        filtered.append(message)
     removed = len(filtered) != len(source)
     if not any(
         isinstance(message, dict)

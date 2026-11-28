@@ -3430,6 +3430,8 @@ def main():
     print("  рейтинг     — рейтинг моделей")
     print("  очистить    — очистить историю")
     print("  model auto  — вернуть автоподбор модели")
+    print("  облако разрешить личные данные один раз — разрешить одну отправку в облако на 2 минуты")
+    print("  облако запретить — отменить временное разрешение облака")
     print("  local stop  — остановить локальные серверы")
     print("  сброс       — сбросить статистику")
     print("  чаты        — список чатов")
@@ -3631,6 +3633,16 @@ def main():
             handle_exit_command()
 
             break
+
+        if command in {"облако разрешить личные данные один раз", "cloud consent once"}:
+            state["cloud_sensitive_consent_until"] = time.time() + 120
+            print("Разрешение на одну внешнюю отправку личных данных активно 2 минуты. Секреты по-прежнему блокируются.")
+            continue
+
+        if command in {"облако запретить", "cloud consent revoke"}:
+            state.pop("cloud_sensitive_consent_until", None)
+            print("Временное разрешение внешней отправки отменено.")
+            continue
 
         # P4.3.2: proposal commands are accepted only from direct terminal input.
         if command == "предложения" or command.startswith("предложение "):
@@ -5124,7 +5136,7 @@ def controller_execute(route, messages, tools=None):
             "error": "INVALID_CONTROLLER_ROUTE",
         }
 
-    # Never send credential-like content to a remote provider by accident.
+    # Credential-like content is never sent to an external provider.
     if layer != "LOCAL" and privacy_policy.contains_secret_data(messages):
         return False, {
             "error": "SENSITIVE_DATA_BLOCKED",
@@ -5132,9 +5144,26 @@ def controller_execute(route, messages, tools=None):
             "layer": layer,
         }
 
-    # Enforce privacy again at dispatch time: a LOCAL failure may cause
-    # execute_with_fallback() to select an external route with the same messages.
-    messages = context_manager.enforce_private_context_boundary(messages, layer)
+    # Personal identifiers/health/financial details require a one-request,
+    # time-limited user consent before any external provider receives them.
+    _allow_personal_external = state.get("_cloud_sensitive_consent_active") is True
+    if (
+        layer != "LOCAL"
+        and privacy_policy.contains_personal_data(messages)
+        and not _allow_personal_external
+    ):
+        return False, {
+            "error": "PERSONAL_DATA_BLOCKED",
+            "model": model_id,
+            "layer": layer,
+        }
+
+    # Private memory/chat context remains local-only even after user consent.
+    messages = context_manager.enforce_private_context_boundary(
+        messages,
+        layer,
+        allow_personal_user_input=_allow_personal_external,
+    )
 
     # === MEMORY_SYS_DEDUP_ALL (Ф1, BUG#11/#43): main аппендит memory-блок
     # каждый ход в одну messages; на API/GEMINI дедупа нет — копии давят
@@ -6551,7 +6580,7 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
 
 # ============================================================
 
-def execute_with_fallback(task, initial_route, messages, max_attempts=3):
+def _execute_with_fallback_impl(task, initial_route, messages, max_attempts=3):
     """Выполняет запрос с автоматическим переключением на резервные модели при сбоях."""
     current_route = initial_route
     initial_layer = initial_route.get("layer") if isinstance(initial_route, dict) else None
@@ -6597,6 +6626,8 @@ def execute_with_fallback(task, initial_route, messages, max_attempts=3):
 
         last_result = result
         error = result.get("error", "Неизвестная ошибка")
+        if error in {"SENSITIVE_DATA_BLOCKED", "PERSONAL_DATA_BLOCKED"}:
+            return False, result
         _err_type = classify_error(error)
 
         failed_model = result.get("model") or curr_model
@@ -6616,6 +6647,28 @@ def execute_with_fallback(task, initial_route, messages, max_attempts=3):
             state["model_lock_layer"] = None
 
     return False, (last_result or {"error": "ALL_FALLBACK_MODELS_FAILED"})
+
+
+def execute_with_fallback(task, initial_route, messages, max_attempts=3):
+    """Apply one-request external consent around the complete fallback chain."""
+    initial_layer = initial_route.get("layer") if isinstance(initial_route, dict) else None
+    _personal_request = privacy_policy.contains_personal_data(messages)
+    _consent_until = state.get("cloud_sensitive_consent_until", 0)
+    _consent_active = (
+        initial_layer != "LOCAL"
+        and _personal_request
+        and isinstance(_consent_until, (int, float))
+        and _consent_until > time.time()
+    )
+    if initial_layer != "LOCAL" and _personal_request:
+        state.pop("cloud_sensitive_consent_until", None)
+    state["_cloud_sensitive_consent_active"] = _consent_active
+    try:
+        return _execute_with_fallback_impl(task, initial_route, messages, max_attempts)
+    finally:
+        state.pop("_cloud_sensitive_consent_active", None)
+
+
 
 # [21] TOOL CONTROLLER — TERMUX (shell execution)
 # ============================================================
