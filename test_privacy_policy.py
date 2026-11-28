@@ -106,6 +106,11 @@ class PrivacyPolicyTests(unittest.TestCase):
             {"role": "tool", "content": "Contact roman@example.com"},
         ]))
 
+    def test_private_context_marked_as_user_role_does_not_consume_consent(self):
+        self.assertFalse(contains_personal_user_input([
+            {"role": "user", "name": "memory", "content": "My home address is private"}
+        ]))
+
     def test_secret_stays_blocked_even_with_personal_consent(self):
         messages = [
             {"role": "user", "content": "My email is roman@example.com and OPENROUTER_API_KEY=sk-or-v1-123456789012345678901234"}
