@@ -77,10 +77,6 @@ class LifecycleAuditTests(unittest.TestCase):
                 self.assertNotIn("UNKNOWN", (row["tool"], row["permission_source"], row["authorization_reason"], row["kind"]))
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
-
-
     def test_module_exception_is_audited_as_failure(self):
         with mock.patch.object(module_manager, "_apply_op", side_effect=OSError("private path")):
             with mock.patch.object(module_manager, "_audit_module_lifecycle") as audit:
@@ -93,3 +89,7 @@ if __name__ == "__main__":
             with mock.patch.object(mcp_bridge, "_audit_mcp_lifecycle") as audit:
                 self.assertIsNone(mcp_bridge.mcp_start())
         audit.assert_called_once_with("start", False)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
