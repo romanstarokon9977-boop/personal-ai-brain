@@ -148,15 +148,15 @@ class ReadOnlyMemoryAuditTests(unittest.TestCase):
         self._write({
             "version": 2,
             "entries": [
-                {"id": "abcd0000-0000-4000-8000-000000000001", "text": "one"},
-                {"id": "abcd1111-0000-4000-8000-000000000002", "text": "two"},
+                {"id": "abcd0000-0000-4000-8000-000000000001", "text": "PRIVATE_ENTRY_ALPHA"},
+                {"id": "abcd1111-0000-4000-8000-000000000002", "text": "PRIVATE_ENTRY_BETA"},
             ],
         })
         ambiguous = read_only_audit.inspect_memory_entry("abcd")
         missing = read_only_audit.inspect_memory_entry("ffff")
         self.assertEqual(ambiguous["error"], "MEMORY_ENTRY_ID_AMBIGUOUS")
-        self.assertNotIn("one", repr(ambiguous))
-        self.assertNotIn("two", repr(ambiguous))
+        self.assertNotIn("PRIVATE_ENTRY_ALPHA", repr(ambiguous))
+        self.assertNotIn("PRIVATE_ENTRY_BETA", repr(ambiguous))
         self.assertEqual(missing["error"], "MEMORY_ENTRY_NOT_FOUND")
 
     def test_inspect_memory_entry_rejects_invalid_id_without_opening_store(self):
