@@ -4,8 +4,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 import tempfile
 import time
+
+
+MAX_BACKUP_BYTES = 64 * 1024 * 1024
+MAX_MANIFEST_BYTES = 512
 
 
 class MemoryBackupError(Exception):
@@ -19,6 +24,7 @@ def _validate_payload(raw: bytes) -> dict:
         raise MemoryBackupError("BACKUP_JSON_INVALID") from exc
     if (
         not isinstance(payload, dict)
+        or type(payload.get("version")) is not int
         or payload.get("version") not in (1, 2)
         or not isinstance(payload.get("entries"), list)
     ):
@@ -39,6 +45,35 @@ def _validate_payload(raw: bytes) -> dict:
 
 def _sha256(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
+
+
+def _read_regular_file(path: str, label: str, max_bytes: int) -> bytes:
+    """Open a bounded regular file without following a final-component symlink."""
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    descriptor = None
+    try:
+        descriptor = os.open(path, flags)
+        metadata = os.fstat(descriptor)
+        if not stat.S_ISREG(metadata.st_mode):
+            raise MemoryBackupError(label + "_NOT_REGULAR")
+        if metadata.st_size > max_bytes:
+            raise MemoryBackupError(label + "_TOO_LARGE")
+        with os.fdopen(descriptor, "rb") as handle:
+            descriptor = None
+            raw = handle.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            raise MemoryBackupError(label + "_TOO_LARGE")
+        return raw
+    except FileNotFoundError as exc:
+        raise MemoryBackupError(label + "_MISSING") from exc
+    except MemoryBackupError:
+        raise
+    except OSError as exc:
+        raise MemoryBackupError(label + "_UNREADABLE") from exc
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
 
 
 def _write_atomic(path: str, content: bytes) -> None:
@@ -69,18 +104,21 @@ def _write_atomic(path: str, content: bytes) -> None:
 
 def create_snapshot(memory_file: str, backup_dir: str, keep: int = 10) -> str:
     """Create a JSON-valid snapshot with a SHA-256 sidecar before a memory write."""
-    if not os.path.isfile(memory_file):
-        raise MemoryBackupError("MEMORY_SOURCE_MISSING")
     try:
-        with open(memory_file, "rb") as handle:
-            raw = handle.read()
+        raw = _read_regular_file(memory_file, "MEMORY_SOURCE", MAX_BACKUP_BYTES)
         _validate_payload(raw)
     except MemoryBackupError:
         raise
     except Exception as exc:
         raise MemoryBackupError("MEMORY_SOURCE_READ_FAILED") from exc
 
-    os.makedirs(backup_dir, exist_ok=True)
+    if os.path.islink(backup_dir):
+        raise MemoryBackupError("BACKUP_DIRECTORY_SYMLINK")
+    os.makedirs(backup_dir, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(backup_dir, 0o700)
+    except OSError:
+        pass
     stamp = time.strftime("%Y%m%d_%H%M%S")
     name = f"brain_memory_{stamp}.json"
     target = os.path.join(backup_dir, name)
@@ -123,6 +161,10 @@ def create_snapshot(memory_file: str, backup_dir: str, keep: int = 10) -> str:
 
 def verify_snapshot(backup_file: str, backup_dir: str) -> dict:
     """Verify path confinement, SHA-256 sidecar, JSON schema, and entry IDs."""
+    if os.path.islink(backup_dir):
+        raise MemoryBackupError("BACKUP_DIRECTORY_SYMLINK")
+    if os.path.islink(backup_file) or os.path.islink(backup_file + ".sha256"):
+        raise MemoryBackupError("BACKUP_SYMLINK_REJECTED")
     root = os.path.realpath(backup_dir)
     target = os.path.realpath(backup_file)
     if os.path.commonpath((root, target)) != root or os.path.dirname(target) != root:
@@ -130,10 +172,11 @@ def verify_snapshot(backup_file: str, backup_dir: str) -> dict:
     if not target.endswith(".json") or not os.path.isfile(target):
         raise MemoryBackupError("BACKUP_FILE_NOT_FOUND")
     try:
-        with open(target, "rb") as handle:
-            raw = handle.read()
-        with open(target + ".sha256", "r", encoding="utf-8") as handle:
-            line = handle.read().strip()
+        raw = _read_regular_file(target, "BACKUP_FILE", MAX_BACKUP_BYTES)
+        manifest_raw = _read_regular_file(
+            target + ".sha256", "BACKUP_MANIFEST", MAX_MANIFEST_BYTES
+        )
+        line = manifest_raw.decode("utf-8").strip()
     except Exception as exc:
         raise MemoryBackupError("BACKUP_OR_MANIFEST_READ_FAILED") from exc
     parts = line.split()
