@@ -132,7 +132,7 @@ def _backup_memory_snapshot():
         raise MemoryWriteError(f"BACKUP_FAILED: {e}") from e
 
 
-def _save_raw(data):
+def _save_raw_impl(data):
     """Atomically save memory. Full pipeline:
 
     1. Validate incoming data.
@@ -192,27 +192,36 @@ def _save_raw(data):
     except Exception as e:
         try: os.unlink(tmp)
         except Exception: pass
-        action_audit.record_tool_event(
+        raise MemoryWriteError(f"REPLACE_FAILED: {e}")
+
+
+
+def _record_memory_write_audit(outcome, error_code=None):
+    """Record memory write status without changing the primary write result."""
+    try:
+        audit = action_audit.record_tool_event(
             tool_name="memory.store_write",
             decision="INTERNAL",
             permission_source="MEMORY_CORE",
             authorization_reason="ATOMIC_MEMORY_STORE_WRITE",
-            outcome="FAILED",
-            error_code=type(e).__name__,
+            outcome=outcome,
+            error_code=error_code,
             kind="memory_mutation",
         )
-        raise MemoryWriteError(f"REPLACE_FAILED: {e}")
+        if not audit.get("ok"):
+            print("[ACTION_AUDIT] memory event write failed: " + str(audit.get("error", "UNKNOWN")))
+    except Exception as audit_error:
+        print("[ACTION_AUDIT] memory event write failed: " + type(audit_error).__name__)
 
-    audit = action_audit.record_tool_event(
-        tool_name="memory.store_write",
-        decision="INTERNAL",
-        permission_source="MEMORY_CORE",
-        authorization_reason="ATOMIC_MEMORY_STORE_WRITE",
-        outcome="SUCCESS",
-        kind="memory_mutation",
-    )
-    if not audit.get("ok"):
-        print("[ACTION_AUDIT] memory event write failed: " + str(audit.get("error", "UNKNOWN")))
+
+def _save_raw(data):
+    """Save memory and audit both successful and failed write attempts."""
+    try:
+        _save_raw_impl(data)
+    except Exception as error:
+        _record_memory_write_audit("FAILED", type(error).__name__)
+        raise
+    _record_memory_write_audit("SUCCESS")
 
 
 def _migrate_v1_to_v2(data):
