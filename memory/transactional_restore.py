@@ -283,6 +283,30 @@ def _remove_transaction_dir(transaction_dir: str, root: str) -> None:
     shutil.rmtree(transaction_dir)
 
 
+def _cleanup_incomplete_transaction(transaction_dir: str, root: str) -> None:
+    """Remove pre-journal work only when it cannot have modified live targets."""
+    if (
+        os.path.dirname(os.path.abspath(transaction_dir)) != root
+        or os.path.islink(transaction_dir)
+        or not os.path.isdir(transaction_dir)
+    ):
+        raise TransactionalRestoreError("RESTORE_TRANSACTION_DIRECTORY_UNSAFE")
+
+    for name in os.listdir(transaction_dir):
+        if not (
+            (name.startswith("before_") and name.endswith(".bin"))
+            or name.startswith(".journal_")
+        ):
+            raise TransactionalRestoreError("RESTORE_INCOMPLETE_TRANSACTION_UNSAFE")
+        _read_regular(
+            os.path.join(transaction_dir, name),
+            max_bytes=_MAX_BUNDLE_BYTES,
+        )
+
+    # Live targets are not touched until after the durable journal is installed.
+    _remove_transaction_dir(transaction_dir, root)
+
+
 def _rollback_transaction(transaction_dir: str, journal: dict) -> None:
     for entry in reversed(journal["targets"]):
         target = entry["path"]
@@ -351,6 +375,11 @@ def recover_interrupted_restore_transactions(
             transaction_dir = os.path.join(root, name)
             if os.path.islink(transaction_dir) or not os.path.isdir(transaction_dir):
                 raise TransactionalRestoreError("RESTORE_TRANSACTION_ENTRY_INVALID")
+            journal_path = os.path.join(transaction_dir, "journal.json")
+            if not os.path.lexists(journal_path):
+                _cleanup_incomplete_transaction(transaction_dir, root)
+                recovered += 1
+                continue
             journal = _load_journal(transaction_dir, name, expected)
             status = journal["status"]
             if status in {"COMMITTED", "ROLLED_BACK"}:
