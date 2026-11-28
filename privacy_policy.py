@@ -135,9 +135,6 @@ def redact_secrets(value: str) -> str:
 def _personal_payload_strings(value, depth: int = 0) -> Iterator[Optional[str]]:
     # Scan every string-bearing field, regardless of message role or metadata.
     yield from _strings(value, depth)
-    elif isinstance(value, (list, tuple)):
-        for child in value:
-            yield from _personal_payload_strings(child, depth + 1)
 
 
 def contains_personal_data(value) -> bool:
