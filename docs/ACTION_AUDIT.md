@@ -49,3 +49,12 @@ Hash chaining is tamper-evident for the retained journal, not a hardware-backed
 signature against an attacker who can rewrite both the journal and its local
 files. File permissions and directory protections remain part of the security
 boundary.
+
+
+## Lifecycle coverage
+
+Module-state enable/disable/recovery, MCP process start/stop and successful or
+failed guarded updates emit fixed-category lifecycle events. They do not record
+module names, server output, repository URLs, commit identifiers, tool
+arguments or update details. Audit logging is best-effort and does not change
+the outcome of the underlying lifecycle operation.

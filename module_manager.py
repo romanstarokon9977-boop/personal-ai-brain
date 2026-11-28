@@ -17,6 +17,24 @@ import json
 import os
 from typing import Optional
 
+
+
+def _audit_module_lifecycle(action: str, success: bool) -> None:
+    """Record module-state lifecycle metadata without module IDs or payloads."""
+    try:
+        from action_audit import record_tool_event
+        record_tool_event(
+            "module." + action,
+            "INTERNAL",
+            "MODULE_MANAGER",
+            "MODULE_STATE_CHANGE",
+            "SUCCESS" if success else "FAILED",
+            kind="MODULE_LIFECYCLE",
+        )
+    except Exception:
+        pass
+
+
 __all__ = [
     "state_health",
     "get_status",
@@ -341,11 +359,15 @@ def _apply_op(name: str, action: str) -> bool:
 
 
 def enable(name: str) -> bool:
-    return _apply_op(name, "enable")
+    result = _apply_op(name, "enable")
+    _audit_module_lifecycle("enable", result)
+    return result
 
 
 def disable(name: str) -> bool:
-    return _apply_op(name, "disable")
+    result = _apply_op(name, "disable")
+    _audit_module_lifecycle("disable", result)
+    return result
 
 
 # === recover_to_fresh ===
@@ -370,7 +392,7 @@ def _move_tmp_aside_if_present() -> bool:
         return False
 
 
-def recover_to_fresh(confirm: bool = False) -> bool:
+def _recover_to_fresh_impl(confirm: bool = False) -> bool:
     if confirm is not True:
         return False
     if _state_health not in ("corrupt", "unreadable"):
@@ -493,3 +515,9 @@ def recover_to_fresh(confirm: bool = False) -> bool:
 # === Bootstrap ===
 
 load_state(force=True)
+
+
+def recover_to_fresh(confirm: bool = False) -> bool:
+    result = _recover_to_fresh_impl(confirm)
+    _audit_module_lifecycle("recover_to_fresh", result)
+    return result

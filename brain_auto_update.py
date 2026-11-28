@@ -112,7 +112,7 @@ def _exact_commit_ci_ok(repo_root: Path, sha: str) -> bool:
     return ci_is_successful(payload, sha)
 
 
-def apply_update_if_safe(repo_root: str | os.PathLike | None = None) -> dict:
+def _apply_update_if_safe_impl(repo_root: str | os.PathLike | None = None) -> dict:
     """Attempt one guarded fast-forward. Any uncertainty means no update."""
     root = Path(repo_root or Path(__file__).resolve().parent).resolve()
 
@@ -182,3 +182,33 @@ def apply_update_if_safe(repo_root: str | os.PathLike | None = None) -> dict:
         }
     except (AutoUpdateError, OSError, subprocess.TimeoutExpired) as exc:
         return {"status": "skipped", "reason": "safe_update_check_failed", "detail": str(exc)[:300]}
+
+
+def _audit_update_result(result: dict) -> None:
+    status = result.get("status") if isinstance(result, dict) else None
+    if status not in {"updated", "error"}:
+        return
+    try:
+        from action_audit import record_tool_event
+        record_tool_event(
+            "update.apply",
+            "INTERNAL",
+            "UPDATE_MANAGER",
+            "UPDATE_APPLIED",
+            "SUCCESS" if status == "updated" else "FAILED",
+            kind="UPDATE_LIFECYCLE",
+        )
+    except Exception:
+        pass
+
+
+def apply_update_if_safe(repo_root: str | os.PathLike | None = None) -> dict:
+    try:
+        result = _apply_update_if_safe_impl(repo_root)
+    except Exception:
+        _audit_update_result({"status": "error"})
+        raise
+    _audit_update_result(result)
+    return result
+
+
