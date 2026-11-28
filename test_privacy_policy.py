@@ -125,6 +125,7 @@ class PrivacyPolicyTests(unittest.TestCase):
 
     def test_scan_budget_and_depth_fail_closed(self):
         self.assertTrue(contains_secret_data("x" * 300_000))
+        self.assertTrue(contains_personal_data("x" * 300_000))
         nested = "ordinary"
         for _ in range(12):
             nested = [nested]
