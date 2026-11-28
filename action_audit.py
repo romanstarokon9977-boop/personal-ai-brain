@@ -20,7 +20,7 @@ _DEFAULT_PATH = os.path.join(
     os.path.expanduser("~"), ".personal_ai_brain", "audit", "actions.jsonl"
 )
 _LOCK = threading.Lock()
-_SAFE_CODE = re.compile(r"[_SAFE_TOOL_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,79}$")
+_SAFE_TOOL_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,79}$")
 _INTERNAL_TOOL_NAMES = frozenset({
     "memory.store_write", "task.store_write", "task.create", "task.started",
     "task.resumed", "task.interrupted", "task.completed",
