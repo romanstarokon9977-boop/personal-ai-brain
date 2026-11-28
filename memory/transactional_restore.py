@@ -69,46 +69,45 @@ def _read_regular(path: str, *, missing_ok: bool = False, max_bytes: int = _MAX_
             os.close(descriptor)
 
 
+_ANDROID_PATH_ALIASES = (
+    ("/data/data/com.termux", "/data/user/0/com.termux"),
+    ("/storage/emulated/0", "/mnt/runtime/default/emulated/0"),
+    ("/storage/emulated/0", "/mnt/user/0/primary"),
+)
+
+
+def _normalize_known_android_path(path: os.PathLike | str) -> str:
+    """Resolve only explicitly known Android aliases; reject arbitrary symlinks."""
+    absolute = os.path.abspath(os.fspath(path))
+    resolved = os.path.realpath(absolute)
+    if resolved == absolute:
+        return absolute
+
+    for alias, canonical in _ANDROID_PATH_ALIASES:
+        if absolute == alias or absolute.startswith(alias + os.sep):
+            suffix = absolute[len(alias):]
+            if resolved == canonical + suffix:
+                return resolved
+
+    raise TransactionalRestoreError("RESTORE_PATH_ALIAS_UNSAFE")
+
+
 def _safe_target_path(path: os.PathLike | str) -> str:
     target = os.path.abspath(os.fspath(path))
-    parent = os.path.dirname(target)
     if os.path.islink(target):
         raise TransactionalRestoreError("RESTORE_TARGET_SYMLINK")
-
-    resolved_parent = os.path.realpath(parent)
-    if resolved_parent != parent:
-        # Android exposes a small number of stable filesystem aliases. Resolve
-        # only exact prefix-preserving mappings; arbitrary symlink redirection
-        # remains rejected.
-        android_aliases = (
-            ("/data/data/com.termux", "/data/user/0/com.termux"),
-            ("/storage/emulated/0", "/mnt/runtime/default/emulated/0"),
-            ("/storage/emulated/0", "/mnt/user/0/primary"),
-        )
-        alias_allowed = False
-        for alias, canonical in android_aliases:
-            if parent == alias or parent.startswith(alias + os.sep):
-                suffix = parent[len(alias):]
-                if resolved_parent == canonical + suffix:
-                    alias_allowed = True
-                    break
-        if not alias_allowed:
-            raise TransactionalRestoreError("RESTORE_TARGET_PARENT_UNSAFE")
-        parent = resolved_parent
-        target = os.path.join(parent, os.path.basename(target))
-
+    parent = _normalize_known_android_path(os.path.dirname(target))
     if not os.path.isdir(parent):
         raise TransactionalRestoreError("RESTORE_TARGET_PARENT_UNSAFE")
+    target = os.path.join(parent, os.path.basename(target))
     if os.path.islink(target):
         raise TransactionalRestoreError("RESTORE_TARGET_SYMLINK")
     return target
 
 
 def _ensure_private_root(root: str) -> str:
-    absolute = os.path.abspath(root)
+    absolute = _normalize_known_android_path(root)
     parent = os.path.dirname(absolute)
-    if os.path.realpath(parent) != parent:
-        raise TransactionalRestoreError("RESTORE_TRANSACTION_ROOT_UNSAFE")
     os.makedirs(parent, mode=0o700, exist_ok=True)
     if os.path.realpath(parent) != parent:
         raise TransactionalRestoreError("RESTORE_TRANSACTION_ROOT_UNSAFE")
@@ -383,7 +382,7 @@ def recover_interrupted_restore_transactions(
     transaction_root: Optional[str] = None,
 ) -> dict:
     """Roll back interrupted restores before Brain reads any live store."""
-    root = os.path.abspath(transaction_root or _DEFAULT_TRANSACTION_ROOT)
+    root = _normalize_known_android_path(transaction_root or _DEFAULT_TRANSACTION_ROOT)
     if not os.path.lexists(root):
         return {"ok": True, "recovered": 0}
     try:
