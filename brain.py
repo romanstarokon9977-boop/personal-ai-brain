@@ -3365,6 +3365,27 @@ def main():
     signal.signal(signal.SIGINT, _shutdown)
     signal.signal(signal.SIGTERM, _shutdown)
 
+    # Recover an interrupted multi-store restore before loading memory or starting MCP.
+    try:
+        from memory.transactional_restore import recover_interrupted_restore_transactions
+        _restore_recovery = recover_interrupted_restore_transactions(
+            MEMORY_FILE,
+            str(task_manager.DEFAULT_STORE),
+            module_manager.STATE_PATH,
+        )
+        if not _restore_recovery.get("ok"):
+            print("⛔ Не удалось безопасно завершить восстановление резервной копии.")
+            print("Brain остановлен: сохранены rollback-данные для ручной проверки.")
+            return
+        if _restore_recovery.get("recovered"):
+            print(
+                "♻️ Прерванная транзакция восстановления отменена: "
+                f"{_restore_recovery['recovered']} операция(и)"
+            )
+    except Exception:
+        print("⛔ Проверка восстановления не пройдена. Brain остановлен.")
+        return
+
     # Запуск MCP filesystem server
     mcp_bridge.mcp_start()
 
@@ -3429,6 +3450,7 @@ def main():
     print("  резервная копия зашифровать — создать парольный экспорт памяти и задач")
     print("  резервная копия проверить — проверить пароль и целостность экспорта")
     print("  резервная копия расшифровать — расшифровать только в новый staging-каталог")
+    print("  резервная копия восстановить — транзакционно восстановить память, задачи и состояние модулей")
     print("  модели      — Free-модели")
     print("  рейтинг     — рейтинг моделей")
     print("  очистить    — очистить историю")
@@ -4170,6 +4192,10 @@ def main():
             handle_encrypted_backup_decrypt_command()
             continue
 
+        if command in {"резервная копия восстановить", "backup restore"}:
+            handle_encrypted_backup_restore_command()
+            continue
+
         if command == "память":
 
             handle_show_memory_command()
@@ -4791,6 +4817,66 @@ def handle_encrypted_backup_decrypt_command():
     print("Файлы: " + ", ".join(result["restored_files"]))
     print("Рабочие хранилища Brain не изменялись.")
     print("Проверь содержимое и только затем планируй отдельное восстановление.")
+    return result
+
+
+def handle_encrypted_backup_restore_command():
+    """Restore live stores only after an explicit typed confirmation."""
+    from memory.transactional_restore import (
+        TransactionalRestoreError,
+        restore_encrypted_backup_transactionally,
+    )
+
+    source = input("Путь к файлу .pabenc: ").strip()
+    if not source:
+        return {"ok": False, "error": "SOURCE_REQUIRED"}
+    confirmation = input('Для подтверждения восстановления введи ВОССТАНОВИТЬ: ').strip()
+    if confirmation != "ВОССТАНОВИТЬ":
+        print("Восстановление отменено. Рабочие хранилища не изменялись.")
+        return {"ok": False, "error": "RESTORE_NOT_CONFIRMED"}
+
+    try:
+        passphrase = _read_hidden_passphrase("Парольная фраза резервной копии: ")
+        repeated = _read_hidden_passphrase("Повтори парольную фразу: ")
+    except Exception:
+        print("Восстановление отменено: безопасный ввод пароля недоступен.")
+        return {"ok": False, "error": "SECURE_INPUT_UNAVAILABLE"}
+    if passphrase != repeated:
+        passphrase = None
+        repeated = None
+        print("Восстановление отменено: парольные фразы не совпадают.")
+        return {"ok": False, "error": "PASSPHRASE_MISMATCH"}
+
+    try:
+        result = restore_encrypted_backup_transactionally(
+            source,
+            passphrase,
+            MEMORY_FILE,
+            str(task_manager.DEFAULT_STORE),
+            module_manager.STATE_PATH,
+            confirmed=True,
+        )
+    except TransactionalRestoreError as error:
+        print("Восстановление не выполнено: " + str(error))
+        return {"ok": False, "error": str(error)}
+    except Exception:
+        print("Восстановление не выполнено: внутренняя ошибка.")
+        return {"ok": False, "error": "TRANSACTIONAL_RESTORE_FAILED"}
+    finally:
+        passphrase = None
+        repeated = None
+
+    try:
+        load_memory()
+        module_manager.load_state(force=True)
+        task_manager.recover_active_tasks()
+    except Exception:
+        print("⚠️ Данные восстановлены, но обновление состояния процесса требует перезапуска Brain.")
+        return result
+
+    print("\n✅ Восстановление завершено.")
+    print("Восстановлены хранилища: " + ", ".join(result["restored_files"]))
+    print("Проверки целостности и откат транзакции пройдены.")
     return result
 
 
