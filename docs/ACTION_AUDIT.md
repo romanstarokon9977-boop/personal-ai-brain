@@ -29,3 +29,23 @@
 ## Проверка
 
 `python -m unittest -v test_action_audit` проверяет метаданные, отсутствие содержимого/секретов, защиту файлового пути и корректное добавление нескольких событий.
+
+
+## Integrity, verification and rotation
+
+Each event now carries a SHA-256 hash over its canonical metadata and a link to
+the previous event. Before appending, Brain verifies the retained chain and
+refuses to append if it detects a broken link or modified event.
+
+The active file is bounded to 4 MiB. Up to three rotated files are retained.
+When older history is pruned, verification reports that the retained history is
+truncated; it does not claim to verify events that no longer exist.
+
+Use the CLI command журнал проверить to verify the retained chain. Legacy
+metadata-only entries are migrated on the next append; verification reports
+them as legacy and unverified until that migration occurs.
+
+Hash chaining is tamper-evident for the retained journal, not a hardware-backed
+signature against an attacker who can rewrite both the journal and its local
+files. File permissions and directory protections remain part of the security
+boundary.
