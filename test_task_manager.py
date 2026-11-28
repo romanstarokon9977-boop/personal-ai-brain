@@ -91,5 +91,13 @@ class TaskManagerTests(unittest.TestCase):
             self.manager.create_task("   ")
 
 
+    def test_boolean_schema_version_is_rejected(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = Path(root) / "tasks.json"
+            store.write_text('{"schema_version": true, "tasks": []}', encoding="utf-8")
+            with self.assertRaises(TaskManagerError):
+                TaskManager(store).list_tasks()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
