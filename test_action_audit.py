@@ -27,9 +27,14 @@ class ActionAuditTests(unittest.TestCase):
                 raise AssertionError("HOME-contained audit paths must not open /")
             return real_open(path, *args, **kwargs)
 
-        with mock.patch("action_audit.os.open", side_effect=guarded_open):
-            descriptor = action_audit._open_private_directory(os.path.join(self.root, "audit"))
-            os.close(descriptor)
+        supported_dir_fd = os.supports_dir_fd
+        with mock.patch("action_audit.os.open", side_effect=guarded_open) as patched_open:
+            with mock.patch(
+                "action_audit.os.supports_dir_fd",
+                supported_dir_fd | {patched_open},
+            ):
+                descriptor = action_audit._open_private_directory(os.path.join(self.root, "audit"))
+                os.close(descriptor)
 
     def test_records_authorization_and_outcome_without_payloads(self):
         result = record_tool_event(
