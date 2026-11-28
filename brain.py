@@ -60,6 +60,7 @@ import context_manager
 import project_context
 import context_personalization
 import dashboard as brain_dashboard
+from mobile_dashboard import start_mobile_dashboard
 import self_inspection
 import integrity_audit
 import module_manager
@@ -2059,39 +2060,76 @@ def show_status():
     print("=" * 64)
 
 
+def _build_dashboard_snapshot():
+    memory_state = status_memory()
+    tasks = task_manager.list_tasks()
+    tools = REGISTRY.all_tools()
+    enabled_names = {
+        tool.name for tool in tools if module_manager.is_enabled(tool.name)
+    }
+    local_names = [
+        name for name, process in LOCAL_SERVER_PROCESSES.items()
+        if process is not None and process.poll() is None
+    ]
+    try:
+        candidate_count = len(load_candidates())
+    except CandidateQueueError:
+        candidate_count = None
+    return brain_dashboard.build_dashboard_snapshot(
+        router_state=state,
+        memory_status=memory_state,
+        tasks=tasks,
+        tools=tools,
+        enabled_tool_names=enabled_names,
+        local_processes=local_names,
+        mcp_alive=mcp_bridge.mcp_is_alive(),
+        candidate_count=candidate_count,
+    )
+
+
 def handle_dashboard_command():
     """Compact, read-only dashboard for mobile CLI."""
     try:
-        memory_state = status_memory()
-        tasks = task_manager.list_tasks()
-        tools = REGISTRY.all_tools()
-        enabled_names = {
-            tool.name for tool in tools if module_manager.is_enabled(tool.name)
-        }
-        local_names = [
-            name for name, process in LOCAL_SERVER_PROCESSES.items()
-            if process is not None and process.poll() is None
-        ]
-        try:
-            candidate_count = len(load_candidates())
-        except CandidateQueueError:
-            candidate_count = None
-        snapshot = brain_dashboard.build_dashboard_snapshot(
-            router_state=state,
-            memory_status=memory_state,
-            tasks=tasks,
-            tools=tools,
-            enabled_tool_names=enabled_names,
-            local_processes=local_names,
-            mcp_alive=mcp_bridge.mcp_is_alive(),
-            candidate_count=candidate_count,
-        )
+        snapshot = _build_dashboard_snapshot()
         print()
         print(brain_dashboard.render_dashboard(snapshot))
         return {"ok": True, "snapshot": snapshot}
     except Exception as error:
         print("\n⚠ Панель недоступна: " + type(error).__name__)
         return {"ok": False, "error": type(error).__name__}
+
+
+def handle_mobile_dashboard_command():
+    """Start a token-protected read-only web panel on loopback."""
+    global MOBILE_DASHBOARD_HANDLE
+    if MOBILE_DASHBOARD_HANDLE and MOBILE_DASHBOARD_HANDLE.thread.is_alive():
+        print("Мобильная панель уже работает:")
+        print(MOBILE_DASHBOARD_HANDLE.url)
+        return {"ok": True, "url": MOBILE_DASHBOARD_HANDLE.url}
+    try:
+        MOBILE_DASHBOARD_HANDLE = start_mobile_dashboard(_build_dashboard_snapshot)
+        print("Открой в браузере на этом телефоне:")
+        print(MOBILE_DASHBOARD_HANDLE.url)
+        print("Панель доступна только на этом устройстве. Команда остановки: панель остановить")
+        return {"ok": True, "url": MOBILE_DASHBOARD_HANDLE.url}
+    except Exception as error:
+        print("Мобильная панель недоступна: " + type(error).__name__)
+        return {"ok": False, "error": type(error).__name__}
+
+
+def handle_mobile_dashboard_stop_command():
+    """Stop the optional loopback web panel."""
+    global MOBILE_DASHBOARD_HANDLE
+    if not MOBILE_DASHBOARD_HANDLE:
+        print("Мобильная панель не запущена.")
+        return {"ok": True, "running": False}
+    try:
+        MOBILE_DASHBOARD_HANDLE.stop()
+    finally:
+        MOBILE_DASHBOARD_HANDLE = None
+    print("Мобильная панель остановлена.")
+    return {"ok": True, "running": False}
+
 
 
 def handle_status_command():
@@ -2607,6 +2645,7 @@ def show_statistics():
 # --------------------------------------------------------
 
 LOCAL_SERVER_PROCESSES = {}
+MOBILE_DASHBOARD_HANDLE = None
 
 LOCAL_SERVER_CONFIGS = {
     "qwen25_3b": {
@@ -3389,6 +3428,11 @@ def main():
     import signal
 
     def _shutdown(signum=None, frame=None):
+        if MOBILE_DASHBOARD_HANDLE:
+            try:
+                MOBILE_DASHBOARD_HANDLE.stop()
+            except Exception:
+                pass
         mcp_bridge.mcp_stop()
         stop_local_server()
         # Убиваем ВСЕ оставшиеся llama-server (включая те, что не в dict)
@@ -3452,6 +3496,8 @@ def main():
     print("Команды:")
     print("  статус      — состояние роутера")
     print("  панель      — единая компактная панель Brain")
+    print("  панель web — открыть защищённую мобильную панель в браузере")
+    print("  панель остановить — остановить мобильную панель")
     print("  план <задача> — построить и сохранить план")
     print("  исполнить <цель> — выполнить многошаговый план")
     print("  исполнить задача <ID> — продолжить сохранённую задачу")
@@ -3744,6 +3790,14 @@ def main():
 
         # СТАТУС
         # ----------------------------------------------------
+
+        if command in {"панель web", "dashboard web"}:
+            handle_mobile_dashboard_command()
+            continue
+
+        if command in {"панель остановить", "dashboard stop"}:
+            handle_mobile_dashboard_stop_command()
+            continue
 
         if command in {"панель", "dashboard"}:
             handle_dashboard_command()

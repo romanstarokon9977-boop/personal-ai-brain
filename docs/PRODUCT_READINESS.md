@@ -103,3 +103,17 @@ The product may be called release-ready only when:
 - Keep changes narrow, evidence-based and test-backed.
 - Never merge the PR without Roman's separate instruction.
 - Report verified facts, blockers and unverified assumptions separately.
+
+
+## Mobile dashboard candidate
+
+A token-protected, read-only browser dashboard is now included in the mobile
+dashboard candidate. It binds only to 127.0.0.1, rejects other Host headers,
+does not expose write endpoints, uses no external assets, and returns an
+allowlisted aggregate snapshot rather than memory/task contents. CI tests cover
+token enforcement, loopback-only binding, response headers, write-method
+rejection and payload allowlisting.
+
+This is not yet device-accepted. The POCO F6 browser launch, Android loopback
+behavior, Termux process lifecycle and accessibility layout still require
+manual acceptance before release.
