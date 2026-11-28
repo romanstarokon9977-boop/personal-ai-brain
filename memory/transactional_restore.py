@@ -326,6 +326,23 @@ def _expected_targets(memory_file: str, task_file: str, module_state_file: Optio
     return result
 
 
+
+
+def is_shared_android_storage_path(path: os.PathLike | str) -> bool:
+    """Return True for common Android shared-storage mount paths."""
+    absolute = os.path.abspath(os.fspath(path))
+    resolved = os.path.realpath(absolute)
+    prefixes = (
+        "/storage/emulated/0/",
+        "/storage/self/primary/",
+        "/mnt/user/0/primary/",
+    )
+    return any(
+        absolute.startswith(prefix) or resolved.startswith(prefix)
+        for prefix in prefixes
+    )
+
+
 def recover_interrupted_restore_transactions(
     memory_file: str,
     task_file: str,
@@ -372,6 +389,7 @@ def restore_encrypted_backup_transactionally(
     module_state_file: Optional[str] = None,
     *,
     confirmed: bool = False,
+    shared_storage_confirmed: bool = False,
     transaction_root: Optional[str] = None,
 ) -> dict:
     """Restore authenticated stores as one recoverable transaction."""
@@ -379,6 +397,12 @@ def restore_encrypted_backup_transactionally(
         raise TransactionalRestoreError("RESTORE_CONFIRMATION_REQUIRED")
 
     expected = _expected_targets(memory_file, task_file, module_state_file)
+    if (
+        any(is_shared_android_storage_path(path) for path in expected.values())
+        and shared_storage_confirmed is not True
+    ):
+        raise TransactionalRestoreError("RESTORE_SHARED_STORAGE_CONFIRMATION_REQUIRED")
+
     recovery = recover_interrupted_restore_transactions(
         memory_file, task_file, module_state_file, transaction_root=transaction_root
     )

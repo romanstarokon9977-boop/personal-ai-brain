@@ -18,3 +18,14 @@ requires the operator to type ВОССТАНОВИТЬ and re-enter the backup p
 The three filesystem replacements cannot be made physically atomic as one kernel operation. The journal, per-file atomic replacement, hash checks and rollback provide recoverable all-or-nothing behavior for detected failures. Do not move or edit the private transaction directory manually.
 
 The restore command is deliberately separate from staging decryption. It never runs automatically and never overwrites live stores without the explicit confirmation phrase.
+
+
+## Android shared-storage warning
+
+If any restore target is under Android shared storage (for example
+/storage/emulated/0/Documents), the API requires a second explicit
+shared-storage confirmation. The CLI warns that its atomic staging file is
+created beside the target and asks the operator to type
+ПОДТВЕРЖДАЮ ОБЩЕЕ ХРАНИЛИЩЕ. This warning does not make shared storage private;
+other apps with broad storage access or user-granted document access may still
+be able to read it.

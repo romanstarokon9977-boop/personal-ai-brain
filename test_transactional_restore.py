@@ -155,6 +155,41 @@ class TransactionalRestoreTests(unittest.TestCase):
             self.assertEqual(handle.read(), unexpected)
         self.assertTrue(os.path.isdir(self.transactions))
 
+    def test_shared_storage_path_detection(self):
+        self.assertTrue(
+            restore.is_shared_android_storage_path(
+                "/storage/emulated/0/Documents/AI_Brain/brain_memory.json"
+            )
+        )
+        self.assertFalse(
+            restore.is_shared_android_storage_path(
+                "/data/data/com.termux/files/home/brain_memory.json"
+            )
+        )
+
+    def test_shared_storage_restore_requires_second_confirmation(self):
+        changed = self._write_live_changes()
+        with mock.patch.object(restore, "is_shared_android_storage_path", return_value=True):
+            with self.assertRaisesRegex(
+                restore.TransactionalRestoreError,
+                "RESTORE_SHARED_STORAGE_CONFIRMATION_REQUIRED",
+            ):
+                self._restore()
+        for path, raw in changed.items():
+            with open(path, "rb") as handle:
+                self.assertEqual(handle.read(), raw)
+        self.assertFalse(os.path.exists(self.transactions))
+
+    def test_shared_storage_restore_runs_after_second_confirmation(self):
+        self._write_live_changes()
+        with mock.patch.object(restore, "is_shared_android_storage_path", return_value=True):
+            result = restore.restore_encrypted_backup_transactionally(
+                self.bundle, self.passphrase, self.memory, self.tasks, self.modules,
+                confirmed=True, shared_storage_confirmed=True,
+                transaction_root=self.transactions,
+            )
+        self.assertTrue(result["ok"])
+
     def test_backup_without_module_state_does_not_touch_module_store(self):
         no_module_bundle = os.path.join(self.root, "without_modules.pabenc")
         create_encrypted_backup(self.memory, self.tasks, no_module_bundle, self.passphrase)

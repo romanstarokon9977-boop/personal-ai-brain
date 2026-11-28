@@ -4824,6 +4824,7 @@ def handle_encrypted_backup_restore_command():
     """Restore live stores only after an explicit typed confirmation."""
     from memory.transactional_restore import (
         TransactionalRestoreError,
+        is_shared_android_storage_path,
         restore_encrypted_backup_transactionally,
     )
 
@@ -4834,6 +4835,18 @@ def handle_encrypted_backup_restore_command():
     if confirmation != "ВОССТАНОВИТЬ":
         print("Восстановление отменено. Рабочие хранилища не изменялись.")
         return {"ok": False, "error": "RESTORE_NOT_CONFIRMED"}
+
+    shared_storage_confirmed = False
+    if is_shared_android_storage_path(MEMORY_FILE):
+        print("⚠️ ВНИМАНИЕ: файл памяти находится в общей памяти Android.")
+        print("Временный staging-файл восстановления также создаётся рядом с ним.")
+        shared_confirmation = input(
+            "Для продолжения введи ПОДТВЕРЖДАЮ ОБЩЕЕ ХРАНИЛИЩЕ: "
+        ).strip()
+        if shared_confirmation != "ПОДТВЕРЖДАЮ ОБЩЕЕ ХРАНИЛИЩЕ":
+            print("Восстановление отменено. Рабочие хранилища не изменялись.")
+            return {"ok": False, "error": "RESTORE_SHARED_STORAGE_NOT_CONFIRMED"}
+        shared_storage_confirmed = True
 
     try:
         passphrase = _read_hidden_passphrase("Парольная фраза резервной копии: ")
@@ -4855,6 +4868,7 @@ def handle_encrypted_backup_restore_command():
             str(task_manager.DEFAULT_STORE),
             module_manager.STATE_PATH,
             confirmed=True,
+            shared_storage_confirmed=shared_storage_confirmed,
         )
     except TransactionalRestoreError as error:
         print("Восстановление не выполнено: " + str(error))
