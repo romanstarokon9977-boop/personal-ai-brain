@@ -3,7 +3,7 @@ set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
-if [[ "\${PREFIX:-}" != *"/com.termux/files/usr" ]] || ! command -v pkg >/dev/null 2>&1; then
+if [[ "${PREFIX:-}" != *"/com.termux/files/usr" ]] || ! command -v pkg >/dev/null 2>&1; then
   printf '%s\n' "Run this installer inside the Termux app." >&2
   exit 1
 fi
@@ -23,7 +23,7 @@ PY
 printf '%s\n' "[3/5] Installing core Python dependencies..."
 python -m pip install --disable-pip-version-check -r "$ROOT/requirements.txt"
 
-if [[ "\${1:-}" == "--with-crypto" ]]; then
+if [[ "${1:-}" == "--with-crypto" ]]; then
   printf '%s\n' "[4/5] Installing optional encrypted-backup build dependencies..."
   pkg install -y rust clang pkg-config openssl libffi
   python -m pip install --disable-pip-version-check -r "$ROOT/requirements-crypto.txt"
