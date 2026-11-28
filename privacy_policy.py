@@ -133,20 +133,8 @@ def redact_secrets(value: str) -> str:
 
 
 def _personal_payload_strings(value, depth: int = 0) -> Iterator[Optional[str]]:
-    if depth > _MAX_SCAN_DEPTH:
-        yield None
-        return
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, dict):
-        role = value.get("role")
-        if isinstance(role, str) and role in {"user", "assistant", "tool", "system"}:
-            yield from _strings(value.get("content", ""), depth + 1)
-            if role in {"assistant", "user"}:
-                yield from _strings(value.get("tool_calls", []), depth + 1)
-        else:
-            # Unknown or malformed message roles are scanned conservatively.
-            yield from _strings(value, depth + 1)
+    # Scan every string-bearing field, regardless of message role or metadata.
+    yield from _strings(value, depth)
     elif isinstance(value, (list, tuple)):
         for child in value:
             yield from _personal_payload_strings(child, depth + 1)
@@ -223,6 +211,9 @@ def filter_external_messages(
     source = list(messages) if isinstance(messages, list) else []
     filtered = []
     for message in source:
+        if not isinstance(message, dict):
+            # Unknown message shapes are not safe to forward to an external API.
+            continue
         classification = classify_message(message)
         if classification == SECRET:
             continue
