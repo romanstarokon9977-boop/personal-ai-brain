@@ -25,6 +25,8 @@ import json
 import time
 import re
 import uuid
+
+import action_audit
 from datetime import datetime
 from memory import consolidation as memory_consolidation
 from memory import semantic_consolidation as semantic_memory_consolidation
@@ -130,7 +132,7 @@ def _backup_memory_snapshot():
         raise MemoryWriteError(f"BACKUP_FAILED: {e}") from e
 
 
-def _save_raw(data):
+def _save_raw_impl(data):
     """Atomically save memory. Full pipeline:
 
     1. Validate incoming data.
@@ -191,6 +193,35 @@ def _save_raw(data):
         try: os.unlink(tmp)
         except Exception: pass
         raise MemoryWriteError(f"REPLACE_FAILED: {e}")
+
+
+
+def _record_memory_write_audit(outcome, error_code=None):
+    """Record memory write status without changing the primary write result."""
+    try:
+        audit = action_audit.record_tool_event(
+            tool_name="memory.store_write",
+            decision="INTERNAL",
+            permission_source="MEMORY_CORE",
+            authorization_reason="ATOMIC_MEMORY_STORE_WRITE",
+            outcome=outcome,
+            error_code=error_code,
+            kind="memory_mutation",
+        )
+        if not audit.get("ok"):
+            print("[ACTION_AUDIT] memory event write failed: " + str(audit.get("error", "UNKNOWN")))
+    except Exception as audit_error:
+        print("[ACTION_AUDIT] memory event write failed: " + type(audit_error).__name__)
+
+
+def _save_raw(data):
+    """Save memory and audit both successful and failed write attempts."""
+    try:
+        _save_raw_impl(data)
+    except Exception as error:
+        _record_memory_write_audit("FAILED", type(error).__name__)
+        raise
+    _record_memory_write_audit("SUCCESS")
 
 
 def _migrate_v1_to_v2(data):
