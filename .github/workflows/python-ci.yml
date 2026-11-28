@@ -6,6 +6,7 @@ on:
       - "ci/**"
       - "work/**"
       - "development/**"
+      - "integration/**"
       - "feature/**"
       - "feat/**"
       - "fix/**"
