@@ -21,6 +21,24 @@ TASK_STATUSES = {"pending", "active", "completed", "interrupted"}
 DEFAULT_STORE = Path(__file__).resolve().with_name("tasks.json")
 
 
+def _record_task_write_audit(action_name: str, outcome: str, error_code: Optional[str] = None) -> None:
+    """Record task-store status without changing the primary write result."""
+    try:
+        audit = action_audit.record_tool_event(
+            tool_name=action_name,
+            decision="USER_COMMAND",
+            permission_source="TASK_MANAGER",
+            authorization_reason="ATOMIC_TASK_STORE_WRITE",
+            outcome=outcome,
+            error_code=error_code,
+            kind="task_lifecycle",
+        )
+        if not audit.get("ok"):
+            logging.warning("[ACTION_AUDIT] task event write failed: %s", audit.get("error", "UNKNOWN"))
+    except Exception as audit_error:
+        logging.warning("[ACTION_AUDIT] task event write failed: %s", type(audit_error).__name__)
+
+
 class TaskManagerError(ValueError):
     """Raised for invalid task operations or an unreadable task store."""
 
@@ -59,44 +77,29 @@ class TaskManager:
         return data
 
     def _write(self, data: Dict[str, Any], action_name: str = "task.store_write") -> None:
-        self.store_path.parent.mkdir(parents=True, exist_ok=True)
-        fd, temp_name = tempfile.mkstemp(
-            prefix=self.store_path.name + ".", suffix=".tmp",
-            dir=str(self.store_path.parent),
-        )
+        temp_name = None
         try:
+            self.store_path.parent.mkdir(parents=True, exist_ok=True)
+            fd, temp_name = tempfile.mkstemp(
+                prefix=self.store_path.name + ".", suffix=".tmp",
+                dir=str(self.store_path.parent),
+            )
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 json.dump(data, handle, ensure_ascii=False, indent=2)
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(temp_name, self.store_path)
-            audit = action_audit.record_tool_event(
-                tool_name=action_name,
-                decision="USER_COMMAND",
-                permission_source="TASK_MANAGER",
-                authorization_reason="ATOMIC_TASK_STORE_WRITE",
-                outcome="SUCCESS",
-                kind="task_lifecycle",
-            )
-            if not audit.get("ok"):
-                logging.warning("[ACTION_AUDIT] task event write failed: %s", audit.get("error", "UNKNOWN"))
         except Exception as error:
-            action_audit.record_tool_event(
-                tool_name=action_name,
-                decision="USER_COMMAND",
-                permission_source="TASK_MANAGER",
-                authorization_reason="ATOMIC_TASK_STORE_WRITE",
-                outcome="FAILED",
-                error_code=type(error).__name__,
-                kind="task_lifecycle",
-            )
-            try:
-                os.unlink(temp_name)
-            except OSError:
-                pass
+            _record_task_write_audit(action_name, "FAILED", type(error).__name__)
+            if temp_name is not None:
+                try:
+                    os.unlink(temp_name)
+                except OSError:
+                    pass
             if isinstance(error, TaskManagerError):
                 raise
             raise TaskManagerError(f"Не удалось сохранить хранилище задач: {error}") from error
+        _record_task_write_audit(action_name, "SUCCESS")
 
     def list_tasks(self, status: Optional[str] = None) -> List[Dict[str, Any]]:
         if status is not None and status not in TASK_STATUSES:
