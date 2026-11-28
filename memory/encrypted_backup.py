@@ -66,53 +66,65 @@ def _derive_key(passphrase: bytes, salt: bytes) -> bytes:
 
 
 def _atomic_create(path: str, content: bytes) -> str:
+    """Create an export without replacing a path created by another process."""
     target = os.path.abspath(path)
     directory = os.path.dirname(target)
     os.makedirs(directory, mode=0o700, exist_ok=True)
-    if os.path.lexists(target):
-        raise EncryptedBackupError("DESTINATION_ALREADY_EXISTS")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
     try:
-        # Reserve the destination exclusively, then atomically replace our
-        # placeholder with a fully fsynced temporary file in the same directory.
-        reservation_fd = os.open(
-            target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
-        )
-        os.close(reservation_fd)
+        descriptor = os.open(target, flags, 0o600)
     except FileExistsError as exc:
         raise EncryptedBackupError("DESTINATION_ALREADY_EXISTS") from exc
     except OSError as exc:
         raise EncryptedBackupError("ENCRYPTED_EXPORT_WRITE_FAILED") from exc
 
-    temporary = None
+    identity = None
     try:
-        fd, temporary = tempfile.mkstemp(prefix=".pab_export_", suffix=".tmp", dir=directory)
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(content)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, target)
-        temporary = None
-        try:
-            os.chmod(target, 0o600)
-            dir_fd = os.open(directory, os.O_RDONLY)
-            try:
-                os.fsync(dir_fd)
-            finally:
-                os.close(dir_fd)
-        except OSError:
-            pass
-        return target
+        metadata = os.fstat(descriptor)
+        identity = (metadata.st_dev, metadata.st_ino)
+        os.fchmod(descriptor, 0o600)
+        view = memoryview(content)
+        while view:
+            written = os.write(descriptor, view)
+            if written <= 0:
+                raise OSError("ENCRYPTED_EXPORT_SHORT_WRITE")
+            view = view[written:]
+        os.fsync(descriptor)
+
+        current = os.stat(target, follow_symlinks=False)
+        if (
+            not stat.S_ISREG(current.st_mode)
+            or (current.st_dev, current.st_ino) != identity
+        ):
+            raise EncryptedBackupError("DESTINATION_CHANGED_DURING_WRITE")
     except Exception as exc:
-        if temporary:
-            try:
-                os.unlink(temporary)
-            except OSError:
-                pass
         try:
-            os.unlink(target)
+            current = os.stat(target, follow_symlinks=False)
+            if (
+                identity is not None
+                and stat.S_ISREG(current.st_mode)
+                and (current.st_dev, current.st_ino) == identity
+            ):
+                os.unlink(target)
         except OSError:
             pass
+        if isinstance(exc, EncryptedBackupError):
+            raise
         raise EncryptedBackupError("ENCRYPTED_EXPORT_WRITE_FAILED") from exc
+    finally:
+        os.close(descriptor)
+
+    try:
+        directory_fd = os.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    except OSError:
+        # Some Android/shared filesystems do not support directory fsync.
+        pass
+    return target
 
 
 def _read_source(
