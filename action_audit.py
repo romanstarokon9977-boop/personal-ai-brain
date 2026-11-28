@@ -100,8 +100,10 @@ def _error_code(value: object) -> str:
 def _open_private_directory(directory: str) -> int:
     """Open/create a directory chain without following symlinks.
 
-    Directory traversal is anchored to open directory descriptors, so replacing
-    a path component with a symlink cannot redirect the final journal write.
+    Paths inside HOME are traversed from an already-open HOME descriptor. This
+    avoids opening Android's inaccessible filesystem root while retaining
+    descriptor-relative, no-follow traversal for every directory below HOME.
+    Paths outside HOME retain the root-anchored behavior.
     Only the final audit directory is chmodded; parent directories are untouched.
     """
     if (
@@ -118,9 +120,33 @@ def _open_private_directory(directory: str) -> int:
         raise OSError("UNSAFE_AUDIT_DIRECTORY")
 
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    descriptor = os.open(os.path.sep, os.O_RDONLY | os.O_DIRECTORY)
+    home = os.path.abspath(os.path.expanduser("~"))
     try:
-        for component in (part for part in absolute.split(os.path.sep) if part):
+        inside_home = os.path.commonpath((absolute, home)) == home
+    except ValueError:
+        inside_home = False
+
+    if inside_home:
+        relative = os.path.relpath(absolute, home)
+        components = () if relative == os.curdir else tuple(
+            part for part in relative.split(os.path.sep) if part
+        )
+        descriptor = os.open(home, flags)
+    else:
+        components = tuple(part for part in absolute.split(os.path.sep) if part)
+        descriptor = os.open(os.path.sep, flags)
+
+    try:
+        if inside_home:
+            home_metadata = os.fstat(descriptor)
+            if (
+                not stat.S_ISDIR(home_metadata.st_mode)
+                or home_metadata.st_uid != os.getuid()
+                or stat.S_IMODE(home_metadata.st_mode) & 0o022
+            ):
+                raise OSError("UNSAFE_AUDIT_HOME")
+
+        for component in components:
             try:
                 child = os.open(component, flags, dir_fd=descriptor)
             except FileNotFoundError:
