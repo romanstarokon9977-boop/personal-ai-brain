@@ -65,6 +65,7 @@ import integrity_audit
 import module_manager
 import execution_intent
 import autonomy_controller
+import mode_manager
 import action_audit
 import git_readonly
 import skills_manager
@@ -76,6 +77,7 @@ import tool_proposal_commands as phase4_proposal_commands
 # Глобальный реестр инструментов — источник истины для схемы и безопасности
 REGISTRY = tool_registry.create_default_registry()
 TOOL_PROPOSAL_MANAGER = None
+ACTIVE_MODE = "conversation"
 
 
 # ============================================================
@@ -2060,6 +2062,38 @@ def show_status():
     print("=" * 64)
 
 
+def handle_mode_command(command, messages):
+    """Set a session-scoped operating mode and its enforced tool policy."""
+    global ACTIVE_MODE
+    argument = command[len("режим"):].strip()
+    if not argument:
+        print(
+            "\nРежим: " + mode_manager.mode_label(ACTIVE_MODE)
+            + "\nДоступно: общение | исследование | программирование | обучение | автономное исполнение"
+        )
+        return {"ok": True, "mode": ACTIVE_MODE}
+    selected = mode_manager.normalize_mode(argument)
+    if selected is None:
+        print("\n⚠ Неизвестный режим. Доступно: общение, исследование, программирование, обучение, автономное исполнение.")
+        return {"ok": False, "error": "UNKNOWN_MODE"}
+    ACTIVE_MODE = selected
+    messages[:] = [
+        item for item in messages
+        if not (isinstance(item, dict) and item.get("name") == "operating_mode")
+    ]
+    messages.append({
+        "role": "system",
+        "name": "operating_mode",
+        "content": mode_manager.mode_instruction(ACTIVE_MODE),
+    })
+    print("\nРежим установлен: " + mode_manager.mode_label(ACTIVE_MODE))
+    if ACTIVE_MODE in {"research", "learning"}:
+        print("Изменяющие инструменты скрыты; доступно только чтение.")
+    elif ACTIVE_MODE in {"programming", "autonomous"}:
+        print("Изменения по-прежнему требуют подтверждения; shell и публикация недоступны.")
+    return {"ok": True, "mode": ACTIVE_MODE}
+
+
 def handle_status_command():
     """Обработчик команды «статус»/«status». Выводит состояние Brain."""
     show_status()
@@ -3479,6 +3513,7 @@ def main():
 
     print("Команды:")
     print("  статус      — состояние")
+    print("  режим <название> — общение/исследование/программирование/обучение/автономное исполнение")
     print("  журнал проверить — проверить целостность журнала действий")
     print("  план <задача> — построить и сохранить план")
     print("  исполнить <цель> — выполнить многошаговый план")
@@ -3794,6 +3829,10 @@ def main():
 
         # СТАТУС
         # ----------------------------------------------------
+
+        if command == "режим" or command.startswith("режим "):
+            handle_mode_command(question, messages)
+            continue
 
         if command in {
             "статус",
@@ -5427,6 +5466,20 @@ def controller_execute(route, messages, tools=None):
             "error": "INVALID_CONTROLLER_ROUTE",
         }
 
+    # Re-attach session mode at the final dispatch boundary. This survives
+    # chat switching and history clearing.
+    messages = list(messages) if isinstance(messages, list) else []
+    messages = [
+        item for item in messages
+        if not (isinstance(item, dict) and item.get("name") == "operating_mode")
+    ]
+    if ACTIVE_MODE != "conversation":
+        messages.append({
+            "role": "system",
+            "name": "operating_mode",
+            "content": mode_manager.mode_instruction(ACTIVE_MODE),
+        })
+
     # Never send credential-like content to a remote provider by accident.
     if layer != "LOCAL" and privacy_policy.contains_secret_data(messages):
         return False, {
@@ -5843,8 +5896,11 @@ def get_tool_definitions():
     except Exception:
         pass  # MCP недоступен — работаем без него
     _tools = REGISTRY.get_tools_for_model()
-    return [t for t in _tools
-            if module_manager.is_enabled(t.get("function", {}).get("name", ""))]
+    _enabled = [
+        item for item in _tools
+        if module_manager.is_enabled(item.get("function", {}).get("name", ""))
+    ]
+    return mode_manager.filter_tool_definitions(_enabled, ACTIVE_MODE)
 
 def _get_tool_definitions_legacy_disabled():
     """Старая реализация отключена. Оставлена для справки."""
@@ -6080,15 +6136,25 @@ def tool_bridge_execute_call(tool_call, last_user=""):
         tool_name = function.get("name", "")
         raw_arguments = function.get("arguments", "{}")
 
-        if not tool_name:
+        if not isinstance(tool_name, str) or not tool_name:
             return {
                 "ok": False,
                 "result": None,
                 "error": "TOOL_CALL_MISSING_NAME"
             }
 
+        if not mode_manager.is_tool_allowed(tool_name, ACTIVE_MODE):
+            return {
+                "ok": False,
+                "result": None,
+                "error": "EXECUTION_TOOL_NOT_ALLOWED: инструмент отсутствует в allowlist активного режима",
+                "tool": tool_name,
+            }
+
         try:
             params = json.loads(raw_arguments)
+            if not isinstance(params, dict):
+                raise ValueError("tool arguments must be a JSON object")
         except Exception as error:
             return {
                 "ok": False,
@@ -6468,12 +6534,24 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
         return controller_execute(route, working_messages, tools=None)
 
     tools_for_api = get_tool_definitions()
+    visible_tool_names = {
+        item.get("function", {}).get("name")
+        for item in tools_for_api
+        if isinstance(item, dict)
+        and isinstance(item.get("function"), dict)
+        and isinstance(item.get("function", {}).get("name"), str)
+    }
     if allowed_tool_names is not None:
-        allowed_tool_names = set(allowed_tool_names)
-        tools_for_api = [
-            item for item in tools_for_api
-            if item.get('function', {}).get('name') in allowed_tool_names
-        ]
+        # A caller-supplied allowlist can only narrow the active mode policy.
+        allowed_tool_names = set(allowed_tool_names) & visible_tool_names
+    else:
+        allowed_tool_names = visible_tool_names
+    tools_for_api = [
+        item for item in tools_for_api
+        if isinstance(item, dict)
+        and isinstance(item.get("function"), dict)
+        and item.get("function", {}).get("name") in allowed_tool_names
+    ]
 
     last_tool_result = None
     last_tool_result_data = None
