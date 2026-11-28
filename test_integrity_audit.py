@@ -108,5 +108,36 @@ class IntegrityAuditTests(unittest.TestCase):
         self.assertFalse(os.path.exists(self.backups))
 
 
+    def test_missing_critical_code_file_is_failure(self):
+        self._valid_stores()
+        report = collect_integrity_report(
+            project_root=self.project, memory_file=self.memory, task_file=self.tasks,
+            module_state_file=self.modules, backup_dir=self.backups,
+        )
+        self.assertEqual(report["status"], "FAIL")
+        self.assertIn(
+            {"label": "brain", "status": "MISSING"},
+            report["failures"],
+        )
+
+    def test_backup_snapshot_and_manifest_symlinks_are_rejected(self):
+        from memory.backup_restore import create_snapshot, verify_snapshot, MemoryBackupError
+        self._write_json(self.memory, {"version": 2, "entries": [{"id": "m1"}]})
+        snapshot = create_snapshot(self.memory, self.backups)
+        original = snapshot + ".real"
+        os.rename(snapshot, original)
+        os.symlink(original, snapshot)
+        with self.assertRaisesRegex(MemoryBackupError, "BACKUP_SYMLINK_REJECTED"):
+            verify_snapshot(snapshot, self.backups)
+        os.unlink(snapshot)
+        os.rename(original, snapshot)
+        manifest = snapshot + ".sha256"
+        original_manifest = manifest + ".real"
+        os.rename(manifest, original_manifest)
+        os.symlink(original_manifest, manifest)
+        with self.assertRaisesRegex(MemoryBackupError, "BACKUP_SYMLINK_REJECTED"):
+            verify_snapshot(snapshot, self.backups)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
