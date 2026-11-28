@@ -38,6 +38,7 @@ import os
 import sys
 import importlib.util
 import time
+from contextvars import ContextVar
 import json
 
 import requests
@@ -78,6 +79,9 @@ import tool_proposal_commands as phase4_proposal_commands
 REGISTRY = tool_registry.create_default_registry()
 TOOL_PROPOSAL_MANAGER = None
 ACTIVE_MODE = "conversation"
+_CLOUD_PERSONAL_CONSENT_ACTIVE = ContextVar(
+    "cloud_personal_consent_active", default=False
+)
 
 
 # ============================================================
@@ -2062,6 +2066,20 @@ def show_status():
     print("=" * 64)
 
 
+def handle_cloud_consent_command(command):
+    """Grant or revoke one short-lived consent for current user personal data."""
+    if command == "облако разрешить личные данные один раз":
+        state["cloud_sensitive_consent_until"] = time.time() + 120
+        print("\nОдноразовое согласие выдано на 120 секунд до первого внешнего личного запроса.")
+        print("Согласие не распространяется на память, историю чатов, навыки и секреты.")
+        return {"ok": True, "expires_in": 120}
+    if command == "облако запретить":
+        state.pop("cloud_sensitive_consent_until", None)
+        print("\nОжидающее одноразовое согласие отменено.")
+        return {"ok": True, "revoked": True}
+    return {"ok": False, "error": "UNKNOWN_CLOUD_CONSENT_COMMAND"}
+
+
 def handle_mode_command(command, messages):
     """Set a session-scoped operating mode and its enforced tool policy."""
     global ACTIVE_MODE
@@ -3514,6 +3532,8 @@ def main():
     print("Команды:")
     print("  статус      — состояние")
     print("  режим <название> — общение/исследование/программирование/обучение/автономное исполнение")
+    print("  облако разрешить личные данные один раз — одноразовое согласие на внешний запрос")
+    print("  облако запретить — отменить ожидающее согласие")
     print("  журнал проверить — проверить целостность журнала действий")
     print("  план <задача> — построить и сохранить план")
     print("  исполнить <цель> — выполнить многошаговый план")
@@ -3829,6 +3849,13 @@ def main():
 
         # СТАТУС
         # ----------------------------------------------------
+
+        if command in {
+            "облако разрешить личные данные один раз",
+            "облако запретить",
+        }:
+            handle_cloud_consent_command(command)
+            continue
 
         if command == "режим" or command.startswith("режим "):
             handle_mode_command(question, messages)
@@ -5488,9 +5515,25 @@ def controller_execute(route, messages, tools=None):
             "layer": layer,
         }
 
-    # Enforce privacy again at dispatch time: a LOCAL failure may cause
-    # execute_with_fallback() to select an external route with the same messages.
-    messages = context_manager.enforce_private_context_boundary(messages, layer)
+    _allow_personal_external = _CLOUD_PERSONAL_CONSENT_ACTIVE.get()
+    if (
+        layer != "LOCAL"
+        and privacy_policy.contains_personal_data(messages)
+        and not _allow_personal_external
+    ):
+        return False, {
+            "error": "PERSONAL_DATA_BLOCKED",
+            "model": model_id,
+            "layer": layer,
+        }
+
+    # Consent releases only current user-role messages. Private context,
+    # assistant/tool payloads and secrets remain excluded at final dispatch.
+    messages = context_manager.enforce_private_context_boundary(
+        messages,
+        layer,
+        allow_personal_user_input=_allow_personal_external,
+    )
 
     # === MEMORY_SYS_DEDUP_ALL (Ф1, BUG#11/#43): main аппендит memory-блок
     # каждый ход в одну messages; на API/GEMINI дедупа нет — копии давят
@@ -6973,7 +7016,7 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
 
 # ============================================================
 
-def execute_with_fallback(task, initial_route, messages, max_attempts=3):
+def _execute_with_fallback_impl(task, initial_route, messages, max_attempts=3):
     """Выполняет запрос с автоматическим переключением на резервные модели при сбоях."""
     current_route = initial_route
     initial_layer = initial_route.get("layer") if isinstance(initial_route, dict) else None
@@ -7019,6 +7062,9 @@ def execute_with_fallback(task, initial_route, messages, max_attempts=3):
 
         last_result = result
         error = result.get("error", "Неизвестная ошибка")
+        if error in {"SENSITIVE_DATA_BLOCKED", "PERSONAL_DATA_BLOCKED"}:
+            # Never retry a privacy rejection against another external provider.
+            return False, result
         _err_type = classify_error(error)
 
         failed_model = result.get("model") or curr_model
@@ -7038,6 +7084,36 @@ def execute_with_fallback(task, initial_route, messages, max_attempts=3):
             state["model_lock_layer"] = None
 
     return False, (last_result or {"error": "ALL_FALLBACK_MODELS_FAILED"})
+
+def execute_with_fallback(task, initial_route, messages, max_attempts=3):
+    """Consume one consent for the full current-user request/fallback chain."""
+    initial_layer = (
+        initial_route.get("layer")
+        if isinstance(initial_route, dict)
+        else None
+    )
+    external_request = isinstance(initial_layer, str) and initial_layer != "LOCAL"
+    personal_user_request = privacy_policy.contains_personal_user_input(messages)
+    consent_until = state.get("cloud_sensitive_consent_until", 0)
+    consent_active = (
+        external_request
+        and personal_user_request
+        and isinstance(consent_until, (int, float))
+        and not isinstance(consent_until, bool)
+        and consent_until > time.time()
+    )
+    if external_request and personal_user_request:
+        # Consume even an expired/invalid grant; it can never authorize a later request.
+        state.pop("cloud_sensitive_consent_until", None)
+
+    token = _CLOUD_PERSONAL_CONSENT_ACTIVE.set(consent_active)
+    try:
+        return _execute_with_fallback_impl(
+            task, initial_route, messages, max_attempts=max_attempts
+        )
+    finally:
+        _CLOUD_PERSONAL_CONSENT_ACTIVE.reset(token)
+
 
 # [21] TOOL CONTROLLER — TERMUX (shell execution)
 # ============================================================
