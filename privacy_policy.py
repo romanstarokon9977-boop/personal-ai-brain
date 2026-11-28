@@ -49,32 +49,32 @@ _SECRET_PATTERNS = (
 )
 
 _PERSONAL_PATTERNS = (
-    re.compile(r"\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b", re.IGNORECASE),
+    re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE),
     re.compile(
-        r"(?<!\\w)(?:\\+?380[\\s().-]*\\d{2}[\\s().-]*\\d{3}[\\s().-]*\\d{2}[\\s().-]*\\d{2}"
-        r"|0\\d{2}[\\s().-]*\\d{3}[\\s().-]*\\d{2}[\\s().-]*\\d{2})(?!\\w)"
+        r"(?<!\w)(?:\+?380[\s().-]*\d{2}[\s().-]*\d{3}[\s().-]*\d{2}[\s().-]*\d{2}"
+        r"|0\d{2}[\s().-]*\d{3}[\s().-]*\d{2}[\s().-]*\d{2})(?!\w)"
     ),
-    re.compile(r"\\bUA\\d{27}\\b", re.IGNORECASE),
-    re.compile(r"\\b(?:home|residential|private)\\s+address\\b", re.IGNORECASE),
+    re.compile(r"\bUA\d{27}\b", re.IGNORECASE),
+    re.compile(r"\b(?:home|residential|private)\s+address\b", re.IGNORECASE),
     re.compile(
-        r"\\b(?:passport number|passport details|tax id|national id|bank account number|"
+        r"\b(?:passport number|passport details|tax id|national id|bank account number|"
         r"account number|credit card number|date of birth|social security number|"
         r"medical record|my diagnosis|diagnosed with|my medication|my salary|"
-        r"my bank account|my home address|my phone number|my email address|my income)\\b",
+        r"my bank account|my home address|my phone number|my email address|my income)\b",
         re.IGNORECASE,
     ),
     re.compile(
-        r"\\b(?:домашний адрес|номер паспорта|паспортные данные|ИНН|РНОКПП|ІПН|"
+        r"\b(?:домашний адрес|номер паспорта|паспортные данные|ИНН|РНОКПП|ІПН|"
         r"номер телефона|номер телефону|дата рождения|дата народження|"
         r"банковский счет|банківський рахунок|номер рахунку|номер рахунка|"
         r"номер карты|номер картки|мой диагноз|моя болезнь|мои лекарства|"
         r"моя зарплата|мой адрес|адрес проживания|мій діагноз|мої ліки|"
-        r"моя зарплата|моя адреса)\\b",
+        r"моя зарплата|моя адреса)\b",
         re.IGNORECASE,
     ),
     re.compile(
-        r"\\b(?:вул(?:иця)?\\.?|улица|ул\\.|проспект|провулок|переулок|"
-        r"будинок|дом|квартира|індекс|почтовый индекс)\\s+\\S+",
+        r"\b(?:вул(?:иця)?\.?|улица|ул\.|проспект|провулок|переулок|"
+        r"будинок|дом|квартира|індекс|почтовый индекс)\s+\S+",
         re.IGNORECASE,
     ),
 )
