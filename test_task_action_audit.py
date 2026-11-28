@@ -1,11 +1,10 @@
 import json
-import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from task_manager import TaskManager
+from task_manager import TaskManager, TaskManagerError
 
 
 class TaskActionAuditTests(unittest.TestCase):
@@ -20,14 +19,8 @@ class TaskActionAuditTests(unittest.TestCase):
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["kind"], "TASK_LIFECYCLE")
             self.assertEqual(rows[0]["tool"], "TASK.CREATE")
+            self.assertEqual(rows[0]["outcome"], "SUCCESS")
             self.assertNotIn("PRIVATE_TASK_TITLE", audit_path.read_text(encoding="utf-8"))
-
-
-
-
-
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
 
     def test_task_store_setup_failure_is_audited(self):
         with tempfile.TemporaryDirectory() as root:
@@ -37,9 +30,13 @@ if __name__ == "__main__":
             audit_path = Path(root) / "audit.jsonl"
             with patch("action_audit._DEFAULT_PATH", str(audit_path)):
                 manager = TaskManager(store)
-                with self.assertRaises(Exception):
+                with self.assertRaises(TaskManagerError):
                     manager.create_task("PRIVATE_FAILED_TASK")
             rows = [json.loads(line) for line in audit_path.read_text(encoding="utf-8").splitlines()]
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["outcome"], "FAILED")
             self.assertNotIn("PRIVATE_FAILED_TASK", audit_path.read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
