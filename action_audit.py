@@ -30,6 +30,8 @@ _INTERNAL_TOOL_NAMES = frozenset({
     "memory.store_write", "task.store_write", "task.create", "task.started",
     "task.resumed", "task.interrupted", "task.completed",
     "task.checkpoint_saved", "task.recovered_after_restart", "task.progress_updated",
+    "module.enable", "module.disable", "module.recover_to_fresh",
+    "mcp.start", "mcp.stop", "update.apply",
 })
 _ALLOWED_DECISIONS = frozenset({
     "AUTO", "BLOCK", "CONFIRM", "INTERNAL", "USER_COMMAND",
@@ -38,7 +40,8 @@ _ALLOWED_DECISIONS = frozenset({
 _ALLOWED_PERMISSION_SOURCES = frozenset({
     "POLICY_AUTO", "POLICY_BLOCK", "USER_DENIED", "USER_CONFIRMED",
     "ALLOWLIST_BLOCK", "CACHED_OR_PRECHECKED", "NOT_RECORDED",
-    "MEMORY_CORE", "TASK_MANAGER",
+    "MEMORY_CORE", "TASK_MANAGER", "MODULE_MANAGER", "MCP_BRIDGE",
+    "UPDATE_MANAGER",
 })
 _ALLOWED_REASONS = frozenset({
     "READ_ONLY_ALLOWLIST", "USER_APPROVED", "USER_DENIED_CONFIRMATION",
@@ -46,8 +49,12 @@ _ALLOWED_REASONS = frozenset({
     "ATOMIC_MEMORY_STORE_WRITE", "ATOMIC_TASK_STORE_WRITE",
     "CACHED_OR_PRECHECKED", "POLICY_AUTO", "POLICY_BLOCK",
     "POLICY_CONFIRM", "NOT_EVALUATED", "DEDUP_OR_PRECHECK", "NONE",
+    "MODULE_STATE_CHANGE", "MCP_LIFECYCLE", "UPDATE_APPLIED",
 })
-_ALLOWED_KINDS = frozenset({"TOOL_EXECUTION", "MEMORY_MUTATION", "TASK_LIFECYCLE"})
+_ALLOWED_KINDS = frozenset({
+    "TOOL_EXECUTION", "MEMORY_MUTATION", "TASK_LIFECYCLE",
+    "MODULE_LIFECYCLE", "MCP_LIFECYCLE", "UPDATE_LIFECYCLE",
+})
 _ALLOWED_ERRORS = frozenset({
     "OSERROR", "MEMORYWRITEERROR", "TASKMANAGERERROR", "VALUEERROR",
     "TYPEERROR", "PERMISSIONERROR", "FILENOTFOUNDERROR", "JSONDECODEERROR",

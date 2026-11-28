@@ -289,14 +289,41 @@ class MCPBridge:
 _bridge = MCPBridge()
 
 
+def _audit_mcp_lifecycle(action: str, success: bool) -> None:
+    """Record MCP lifecycle without server output, paths or tool arguments."""
+    try:
+        from action_audit import record_tool_event
+        record_tool_event(
+            "mcp." + action,
+            "INTERNAL",
+            "MCP_BRIDGE",
+            "MCP_LIFECYCLE",
+            "SUCCESS" if success else "FAILED",
+            kind="MCP_LIFECYCLE",
+        )
+    except Exception:
+        pass
+
+
 def mcp_start():
     """Запускает MCP-сервер."""
-    return _bridge.start()
+    try:
+        result = _bridge.start()
+    except Exception:
+        _audit_mcp_lifecycle("start", False)
+        raise
+    _audit_mcp_lifecycle("start", result is True)
+    return result
 
 
 def mcp_stop():
     """Останавливает MCP-сервер."""
-    _bridge.stop()
+    try:
+        _bridge.stop()
+    except Exception:
+        _audit_mcp_lifecycle("stop", False)
+        raise
+    _audit_mcp_lifecycle("stop", True)
 
 
 def mcp_is_alive():
