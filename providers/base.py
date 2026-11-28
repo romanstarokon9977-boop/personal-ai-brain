@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Protocol
 
 
 @dataclass(frozen=True)
@@ -12,6 +12,14 @@ class ProviderCapabilities:
     supports_images: bool
     is_local: bool
     max_context_tokens: Optional[int] = None
+
+
+class ProviderAdapter(Protocol):
+    name: str
+    capabilities: ProviderCapabilities
+
+    def execute(self, model_id: str, messages: list, tools=None, service=None):
+        ...
 
 
 def normalize_error_code(error: Any) -> str:
@@ -28,7 +36,9 @@ def normalize_error_code(error: Any) -> str:
         return "INVALID_REQUEST"
     if "EMPTY" in text or "ПУСТ" in text:
         return "EMPTY_RESPONSE"
-    if text in {"PROVIDER_EXCEPTION", "PROVIDER_NOT_REGISTERED"}:
+    if text == "PROVIDER_EXCEPTION":
+        return "PROVIDER_ERROR"
+    if text == "PROVIDER_NOT_REGISTERED":
         return text
     return "PROVIDER_ERROR"
 

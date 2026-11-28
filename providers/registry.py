@@ -3,20 +3,20 @@ from __future__ import annotations
 
 from typing import Optional
 
-from providers.base import CallableProviderAdapter
+from providers.base import ProviderAdapter
 
 
 class ProviderRegistry:
     def __init__(self):
         self._adapters = {}
 
-    def register(self, layer: str, adapter: CallableProviderAdapter) -> None:
+    def register(self, layer: str, adapter: ProviderAdapter) -> None:
         key = str(layer).strip().upper()
         if not key or not hasattr(adapter, "execute") or not hasattr(adapter, "capabilities"):
             raise ValueError("INVALID_PROVIDER_ADAPTER")
         self._adapters[key] = adapter
 
-    def get(self, layer: str) -> Optional[CallableProviderAdapter]:
+    def get(self, layer: str) -> Optional[ProviderAdapter]:
         return self._adapters.get(str(layer).strip().upper())
 
     def capabilities(self, layer: str):

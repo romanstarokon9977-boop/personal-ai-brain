@@ -9,8 +9,8 @@ Brain response fields (answer, model, provider, time and tool_calls).
 
 | Layer | Adapter | Local | Tools | Images |
 |---|---|---:|---:|---:|
-| API | OpenRouter | Yes | Yes | Yes |
-| GEMINI | Gemini | No | Yes | Yes |
+| API | OpenRouter | Yes | Yes | No (not guaranteed) |
+| GEMINI | Gemini | No | Yes | No (not guaranteed) |
 | LOCAL | llama.cpp | Yes | Yes | No |
 
 Capabilities describe the current integration boundary; they do not guarantee

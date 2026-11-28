@@ -286,6 +286,10 @@ def classify_error(error_text):
     
     error_str = str(error_text)
     
+    # Stable provider-adapter categories.
+    if error_str in {"RATE_LIMIT", "TIMEOUT", "TRANSIENT", "AUTH", "INVALID_REQUEST", "EMPTY_RESPONSE", "PROVIDER_ERROR", "PROVIDER_NOT_REGISTERED"}:
+        return error_str
+
     # RATE_LIMIT
     if "429" in error_str or "RATE_LIMIT" in error_str:
         return "RATE_LIMIT"
@@ -4948,7 +4952,7 @@ PROVIDER_REGISTRY.register(
         "openrouter",
         ProviderCapabilities(
             supports_tools=True, supports_streaming=False,
-            supports_images=True, is_local=False,
+            supports_images=False, is_local=False,
         ),
         _openrouter_provider_call,
     ),
@@ -4959,7 +4963,7 @@ PROVIDER_REGISTRY.register(
         "gemini",
         ProviderCapabilities(
             supports_tools=True, supports_streaming=False,
-            supports_images=True, is_local=False,
+            supports_images=False, is_local=False,
         ),
         _gemini_provider_call,
     ),
