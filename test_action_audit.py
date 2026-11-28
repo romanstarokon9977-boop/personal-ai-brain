@@ -10,12 +10,31 @@ from action_audit import record_tool_event, verify_action_audit
 
 class ActionAuditTests(unittest.TestCase):
     def setUp(self):
-        self.root = tempfile.mkdtemp(prefix="brain_action_audit_")
+        self.root = tempfile.mkdtemp(prefix="brain_action_audit_", dir=os.path.expanduser("~"))
         self.path = os.path.join(self.root, "audit", "actions.jsonl")
 
     def tearDown(self):
         import shutil
         shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_home_paths_use_home_descriptor_without_opening_root(self):
+        import action_audit
+
+        real_open = os.open
+
+        def guarded_open(path, *args, **kwargs):
+            if path == os.path.sep:
+                raise AssertionError("HOME-contained audit paths must not open /")
+            return real_open(path, *args, **kwargs)
+
+        supported_dir_fd = os.supports_dir_fd
+        with mock.patch("action_audit.os.open", side_effect=guarded_open) as patched_open:
+            with mock.patch(
+                "action_audit.os.supports_dir_fd",
+                supported_dir_fd | {patched_open},
+            ):
+                descriptor = action_audit._open_private_directory(os.path.join(self.root, "audit"))
+                os.close(descriptor)
 
     def test_records_authorization_and_outcome_without_payloads(self):
         result = record_tool_event(
