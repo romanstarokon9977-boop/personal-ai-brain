@@ -3,6 +3,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 try:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -79,6 +80,29 @@ class EncryptedBackupTests(unittest.TestCase):
             create_encrypted_backup(self.memory, self.tasks, self.export, "correct horse battery staple")
         with open(self.export, "rb") as handle:
             self.assertEqual(handle.read(), b"existing")
+
+    def test_destination_race_does_not_overwrite_or_delete_competing_file(self):
+        import memory.encrypted_backup as backup
+
+        real_write = os.write
+        raced = {"done": False}
+
+        def replace_destination_during_write(descriptor, content):
+            if not raced["done"]:
+                raced["done"] = True
+                os.unlink(self.export)
+                with open(self.export, "wb") as handle:
+                    handle.write(b"owned by competing process")
+            return real_write(descriptor, content)
+
+        with mock.patch("memory.encrypted_backup.os.write", side_effect=replace_destination_during_write):
+            with self.assertRaisesRegex(
+                EncryptedBackupError, "DESTINATION_CHANGED_DURING_WRITE"
+            ):
+                backup._atomic_create(self.export, b"encrypted bytes")
+
+        with open(self.export, "rb") as handle:
+            self.assertEqual(handle.read(), b"owned by competing process")
 
     def test_invalid_memory_is_not_exported(self):
         with open(self.memory, "w", encoding="utf-8") as handle:
