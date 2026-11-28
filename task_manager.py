@@ -43,7 +43,7 @@ class TaskManager:
                 data = json.load(handle)
         except (OSError, json.JSONDecodeError) as error:
             raise TaskManagerError(f"Не удалось прочитать хранилище задач: {error}") from error
-        if not isinstance(data, dict) or data.get("schema_version") != SCHEMA_VERSION:
+        if not isinstance(data, dict) or type(data.get("schema_version")) is not int or data.get("schema_version") != SCHEMA_VERSION:
             raise TaskManagerError("Неподдерживаемый формат хранилища задач")
         if not isinstance(data.get("tasks"), list):
             raise TaskManagerError("Поле tasks должно быть списком")
