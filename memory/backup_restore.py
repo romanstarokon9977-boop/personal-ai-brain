@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 import tempfile
 import time
 
@@ -123,12 +124,23 @@ def create_snapshot(memory_file: str, backup_dir: str, keep: int = 10) -> str:
 
 def verify_snapshot(backup_file: str, backup_dir: str) -> dict:
     """Verify path confinement, SHA-256 sidecar, JSON schema, and entry IDs."""
+    if os.path.islink(backup_dir):
+        raise MemoryBackupError("BACKUP_DIRECTORY_SYMLINK")
+    if os.path.islink(backup_file) or os.path.islink(backup_file + ".sha256"):
+        raise MemoryBackupError("BACKUP_SYMLINK_REJECTED")
     root = os.path.realpath(backup_dir)
     target = os.path.realpath(backup_file)
     if os.path.commonpath((root, target)) != root or os.path.dirname(target) != root:
         raise MemoryBackupError("BACKUP_PATH_OUTSIDE_BACKUP_DIR")
     if not target.endswith(".json") or not os.path.isfile(target):
         raise MemoryBackupError("BACKUP_FILE_NOT_FOUND")
+    try:
+        if not stat.S_ISREG(os.stat(target, follow_symlinks=False).st_mode):
+            raise MemoryBackupError("BACKUP_FILE_NOT_REGULAR")
+        if not stat.S_ISREG(os.stat(target + ".sha256", follow_symlinks=False).st_mode):
+            raise MemoryBackupError("BACKUP_MANIFEST_NOT_REGULAR")
+    except OSError as exc:
+        raise MemoryBackupError("BACKUP_FILE_OR_MANIFEST_UNAVAILABLE") from exc
     try:
         with open(target, "rb") as handle:
             raw = handle.read()
