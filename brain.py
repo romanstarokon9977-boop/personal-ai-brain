@@ -3416,6 +3416,7 @@ def main():
 
     print("Команды:")
     print("  статус      — состояние")
+    print("  журнал проверить — проверить целостность журнала действий")
     print("  план <задача> — построить и сохранить план")
     print("  исполнить <цель> — выполнить многошаговый план")
     print("  исполнить задача <ID> — продолжить сохранённую задачу")
@@ -3631,6 +3632,22 @@ def main():
             handle_exit_command()
 
             break
+
+        if command in {"журнал проверить", "audit verify"}:
+            from action_audit import verify_action_audit
+            _audit_check = verify_action_audit()
+            if not _audit_check.get("ok"):
+                print("⚠️ Журнал аудита не прошёл проверку: " + str(_audit_check.get("error")))
+            elif _audit_check.get("legacy_unverified"):
+                print("⚠️ Найден старый журнал без цепочки хешей. Следующая запись выполнит безопасную миграцию.")
+            else:
+                print(
+                    "✅ Журнал проверен: "
+                    f"событий={_audit_check.get('events')}, "
+                    f"архивов={_audit_check.get('archives')}, "
+                    f"история ограничена={_audit_check.get('history_truncated')}"
+                )
+            continue
 
         # P4.3.2: proposal commands are accepted only from direct terminal input.
         if command == "предложения" or command.startswith("предложение "):

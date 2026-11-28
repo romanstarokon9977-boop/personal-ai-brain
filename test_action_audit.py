@@ -3,8 +3,9 @@ import os
 import stat
 import tempfile
 import unittest
+from unittest import mock
 
-from action_audit import record_tool_event
+from action_audit import record_tool_event, verify_action_audit
 
 
 class ActionAuditTests(unittest.TestCase):
@@ -62,6 +63,68 @@ class ActionAuditTests(unittest.TestCase):
         result = record_tool_event("", "AUTO", "policy_auto", "NONE", "SUCCESS", path=self.path)
         self.assertFalse(result["ok"])
         self.assertFalse(os.path.exists(self.path))
+
+    def test_hash_chain_detects_modified_event(self):
+        record_tool_event(
+            "read_file", "AUTO", "policy_auto", "READ_ONLY_ALLOWLIST", "SUCCESS",
+            path=self.path,
+        )
+        record_tool_event(
+            "write_file", "CONFIRM", "user_confirmed", "USER_APPROVED", "SUCCESS",
+            path=self.path,
+        )
+        result = verify_action_audit(self.path)
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["verified"])
+        with open(self.path, encoding="utf-8") as handle:
+            lines = handle.readlines()
+        event = json.loads(lines[0])
+        event["outcome"] = "FAILED"
+        lines[0] = json.dumps(event, separators=(",", ":"), sort_keys=True) + "\n"
+        with open(self.path, "w", encoding="utf-8") as handle:
+            handle.writelines(lines)
+        result = verify_action_audit(self.path)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], "AUDIT_CHAIN_BROKEN")
+
+    def test_rotation_is_bounded_and_chain_remains_verifiable(self):
+        import action_audit
+        with mock.patch.object(action_audit, "MAX_JOURNAL_BYTES", 500), \
+             mock.patch.object(action_audit, "MAX_ARCHIVES", 2):
+            for index in range(12):
+                result = record_tool_event(
+                    "read_file", "AUTO", "policy_auto", "READ_ONLY_ALLOWLIST", "SUCCESS",
+                    elapsed_ms=index, path=self.path,
+                )
+                self.assertTrue(result["ok"])
+            verified = verify_action_audit(self.path)
+        self.assertTrue(verified["ok"])
+        self.assertTrue(verified["verified"])
+        self.assertLessEqual(verified["archives"], 3)
+        self.assertTrue(verified["history_truncated"])
+        self.assertLessEqual(verified["events"], 4)
+
+    def test_legacy_journal_is_migrated_before_next_append(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        legacy = {
+            "schema": 1, "event_id": "legacy-event", "timestamp": "2026-11-01T00:00:00+00:00",
+            "kind": "TOOL_EXECUTION", "tool": "READ_FILE", "decision": "AUTO",
+            "permission_source": "POLICY_AUTO", "authorization_reason": "READ_ONLY_ALLOWLIST",
+            "outcome": "SUCCESS", "error_code": None, "elapsed_ms": 1,
+        }
+        with open(self.path, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(legacy) + "\n")
+        before = verify_action_audit(self.path)
+        self.assertTrue(before["ok"])
+        self.assertTrue(before["legacy_unverified"])
+        record_tool_event(
+            "read_file", "AUTO", "policy_auto", "READ_ONLY_ALLOWLIST", "SUCCESS",
+            path=self.path,
+        )
+        after = verify_action_audit(self.path)
+        self.assertTrue(after["ok"])
+        self.assertTrue(after["verified"])
+        self.assertEqual(after["events"], 2)
 
     def test_rejects_symlink_targets(self):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
