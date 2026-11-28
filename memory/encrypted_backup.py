@@ -396,7 +396,7 @@ def decrypt_backup_to_directory(
     destination_dir: str,
     passphrase: str,
 ) -> dict:
-    """Decrypt to a new private staging directory; never restore live stores."""
+    """Decrypt into a new private directory using a pinned directory descriptor."""
     raw = _read_source(encrypted_file, "ENCRYPTED_BACKUP", max_bytes=_MAX_BUNDLE_BYTES + _MAX_HEADER_BYTES + 32)
     archive = _validate_archive(_decrypt(raw, passphrase))
     target = os.path.abspath(destination_dir)
@@ -405,22 +405,40 @@ def decrypt_backup_to_directory(
     parent = os.path.dirname(target) or os.curdir
     os.makedirs(parent, mode=0o700, exist_ok=True)
     created_identity = None
+    directory_fd = None
+    created_names = []
     try:
-        # Use mkdir (not makedirs) for the final component. If another process
-        # creates the destination after the lexists check, do not treat or
-        # delete that pre-existing directory as our staging area.
+        # mkdir is exclusive. Pin the created directory so a later path swap
+        # cannot redirect file creation through a replacement symlink.
         os.mkdir(target, 0o700)
         created = os.stat(target, follow_symlinks=False)
         if not stat.S_ISDIR(created.st_mode):
             raise EncryptedBackupError("STAGING_DIRECTORY_UNSAFE")
         created_identity = (created.st_dev, created.st_ino)
+        directory_fd = os.open(
+            target,
+            os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
+        )
+        opened = os.fstat(directory_fd)
+        if (opened.st_dev, opened.st_ino) != created_identity:
+            raise EncryptedBackupError("STAGING_DIRECTORY_CHANGED")
+
         for name, content in archive["files"].items():
-            path = os.path.join(target, name)
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(name, flags, 0o600, dir_fd=directory_fd)
+            created_names.append(name)
             with os.fdopen(fd, "wb") as handle:
                 handle.write(content)
                 handle.flush()
                 os.fsync(handle.fileno())
+
+        current = os.stat(target, follow_symlinks=False)
+        if (
+            not stat.S_ISDIR(current.st_mode)
+            or (current.st_dev, current.st_ino) != created_identity
+        ):
+            raise EncryptedBackupError("STAGING_DIRECTORY_CHANGED")
+
         return {
             "ok": True,
             "staging_directory": target,
@@ -428,8 +446,17 @@ def decrypt_backup_to_directory(
             "live_stores_modified": False,
         }
     except Exception as exc:
-        # Clean up only the exact directory inode created by this operation.
-        # A destination that appeared during the initial check is never removed.
+        # Remove only files created through the pinned directory descriptor.
+        if directory_fd is not None:
+            for name in created_names:
+                try:
+                    os.unlink(name, dir_fd=directory_fd)
+                except OSError:
+                    pass
+        if directory_fd is not None:
+            os.close(directory_fd)
+            directory_fd = None
+        # Remove the directory by path only if it is still our original inode.
         if created_identity is not None:
             try:
                 current = os.stat(target, follow_symlinks=False)
@@ -443,3 +470,6 @@ def decrypt_backup_to_directory(
         if isinstance(exc, EncryptedBackupError):
             raise
         raise EncryptedBackupError("BACKUP_STAGING_WRITE_FAILED") from exc
+    finally:
+        if directory_fd is not None:
+            os.close(directory_fd)
