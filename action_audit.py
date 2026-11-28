@@ -32,6 +32,48 @@ def _code(value: object, fallback: str = "UNKNOWN") -> str:
     return text.upper()
 
 
+def _open_private_directory(directory: str) -> int:
+    """Open/create a directory chain without following symlinks.
+
+    Directory traversal is anchored to open directory descriptors, so replacing
+    a path component with a symlink cannot redirect the final journal write.
+    Only the final audit directory is chmodded; parent directories are untouched.
+    """
+    if (
+        not hasattr(os, "O_DIRECTORY")
+        or not hasattr(os, "O_NOFOLLOW")
+        or os.open not in os.supports_dir_fd
+        or os.mkdir not in os.supports_dir_fd
+        or not hasattr(os, "fchmod")
+    ):
+        raise OSError("SAFE_DIRECTORY_OPEN_UNAVAILABLE")
+
+    absolute = os.path.abspath(directory)
+    if absolute == os.path.sep:
+        raise OSError("UNSAFE_AUDIT_DIRECTORY")
+
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    descriptor = os.open(os.path.sep, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for component in (part for part in absolute.split(os.path.sep) if part):
+            try:
+                child = os.open(component, flags, dir_fd=descriptor)
+            except FileNotFoundError:
+                os.mkdir(component, 0o700, dir_fd=descriptor)
+                child = os.open(component, flags, dir_fd=descriptor)
+            metadata = os.fstat(child)
+            if not stat.S_ISDIR(metadata.st_mode):
+                os.close(child)
+                raise OSError("UNSAFE_AUDIT_DIRECTORY")
+            os.close(descriptor)
+            descriptor = child
+        os.fchmod(descriptor, 0o700)
+        return descriptor
+    except Exception:
+        os.close(descriptor)
+        raise
+
+
 def record_tool_event(
     tool_name: str,
     decision: str,
@@ -66,37 +108,38 @@ def record_tool_event(
         "elapsed_ms": elapsed_ms,
     }
     encoded = (json.dumps(event, ensure_ascii=True, separators=(",", ":")) + "\n").encode("utf-8")
-    target = os.path.abspath(path or _DEFAULT_PATH)
-    directory = os.path.dirname(target)
 
     try:
+        target = os.path.abspath(path or _DEFAULT_PATH)
+        directory = os.path.dirname(target)
+        filename = os.path.basename(target)
+        if not filename or filename in {".", ".."}:
+            raise OSError("UNSAFE_AUDIT_FILENAME")
+
         with _LOCK:
-            os.makedirs(directory, mode=0o700, exist_ok=True)
+            directory_fd = _open_private_directory(directory)
             try:
-                os.chmod(directory, 0o700)
-            except OSError:
-                pass
-            flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NONBLOCK", 0)
-            if hasattr(os, "O_NOFOLLOW"):
-                flags |= os.O_NOFOLLOW
-            fd = os.open(target, flags, 0o600)
-            try:
-                metadata = os.fstat(fd)
-                if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
-                    raise OSError("UNSAFE_AUDIT_TARGET")
+                flags = (
+                    os.O_WRONLY | os.O_CREAT | os.O_APPEND
+                    | getattr(os, "O_NONBLOCK", 0) | os.O_NOFOLLOW
+                )
+                fd = os.open(filename, flags, 0o600, dir_fd=directory_fd)
                 try:
+                    metadata = os.fstat(fd)
+                    if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
+                        raise OSError("UNSAFE_AUDIT_TARGET")
                     os.fchmod(fd, 0o600)
-                except OSError:
-                    pass
-                view = memoryview(encoded)
-                while view:
-                    written = os.write(fd, view)
-                    if written <= 0:
-                        raise OSError("AUDIT_SHORT_WRITE")
-                    view = view[written:]
-                os.fsync(fd)
+                    view = memoryview(encoded)
+                    while view:
+                        written = os.write(fd, view)
+                        if written <= 0:
+                            raise OSError("AUDIT_SHORT_WRITE")
+                        view = view[written:]
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
             finally:
-                os.close(fd)
+                os.close(directory_fd)
         return {"ok": True, "event_id": event["event_id"]}
     except Exception as exc:
         return {"ok": False, "error": type(exc).__name__}
