@@ -3366,6 +3366,27 @@ def main():
     signal.signal(signal.SIGINT, _shutdown)
     signal.signal(signal.SIGTERM, _shutdown)
 
+    # Recover an interrupted multi-store restore before loading memory or starting MCP.
+    try:
+        from memory.transactional_restore import recover_interrupted_restore_transactions
+        _restore_recovery = recover_interrupted_restore_transactions(
+            MEMORY_FILE,
+            str(task_manager.DEFAULT_STORE),
+            module_manager.STATE_PATH,
+        )
+        if not _restore_recovery.get("ok"):
+            print("⛔ Не удалось безопасно завершить восстановление резервной копии.")
+            print("Brain остановлен: сохранены rollback-данные для ручной проверки.")
+            return
+        if _restore_recovery.get("recovered"):
+            print(
+                "♻️ Прерванная транзакция восстановления отменена: "
+                f"{_restore_recovery['recovered']} операция(и)"
+            )
+    except Exception:
+        print("⛔ Проверка восстановления не пройдена. Brain остановлен.")
+        return
+
     # Запуск MCP filesystem server
     mcp_bridge.mcp_start()
 
@@ -3428,6 +3449,10 @@ def main():
     print("  задача прогресс <ID> <текст> — сохранить точку продолжения")
     print("  задача шаг начать <ID> <ШАГ> / задача шаг завершить <ID> <ШАГ> <JSON>")
     print("  задача прервать <ID> / задача завершить <ID>")
+    print("  резервная копия зашифровать — создать парольный экспорт памяти, задач и модулей")
+    print("  резервная копия проверить — проверить пароль и целостность экспорта")
+    print("  резервная копия расшифровать — расшифровать только в новый staging-каталог")
+    print("  резервная копия восстановить — транзакционно восстановить рабочие хранилища")
     print("  модели      — Free-модели")
     print("  рейтинг     — рейтинг моделей")
     print("  очистить    — очистить историю")
@@ -4173,6 +4198,22 @@ def main():
         # ПАМЯТЬ
         # ----------------------------------------------------
 
+        if command in {"резервная копия зашифровать", "backup encrypt"}:
+            handle_encrypted_backup_export_command()
+            continue
+
+        if command in {"резервная копия проверить", "backup verify"}:
+            handle_encrypted_backup_verify_command()
+            continue
+
+        if command in {"резервная копия расшифровать", "backup decrypt"}:
+            handle_encrypted_backup_decrypt_command()
+            continue
+
+        if command in {"резервная копия восстановить", "backup restore"}:
+            handle_encrypted_backup_restore_command()
+            continue
+
         if command == "память":
 
             handle_show_memory_command()
@@ -4673,6 +4714,190 @@ def brief_cmd():
         text = " ".join(str(e.get("text", "")).split())
         print(f"  • [{e.get('category', '?')}|imp {e.get('importance', '?')}] {text[:110]}")
     print()
+
+def _read_hidden_passphrase(prompt):
+    """Read a password only from a verified controlling TTY; fail closed."""
+    import getpass
+    import termios
+    import warnings
+
+    tty_fd = os.open("/dev/tty", os.O_RDWR | getattr(os, "O_NOCTTY", 0))
+    try:
+        termios.tcgetattr(tty_fd)
+    finally:
+        os.close(tty_fd)
+    with warnings.catch_warnings():
+        # Never allow getpass to fall back to an echoing stdin prompt.
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        return getpass.getpass(prompt)
+
+
+def handle_encrypted_backup_export_command():
+    """Create an authenticated encrypted export; never overwrite or upload it."""
+    from memory.encrypted_backup import (
+        EncryptedBackupError,
+        create_encrypted_backup,
+    )
+
+    print("\nЗашифрованная резервная копия памяти, задач и состояния модулей.")
+    destination = input("Путь для файла .pabenc (выбери место для последующего переноса): ").strip()
+    if not destination:
+        print("Экспорт отменён: путь не указан.")
+        return {"ok": False, "error": "DESTINATION_REQUIRED"}
+    try:
+        passphrase = _read_hidden_passphrase("Парольная фраза (минимум 12 символов): ")
+        confirmation = _read_hidden_passphrase("Повтори парольную фразу: ")
+    except Exception:
+        print("Экспорт отменён: безопасный ввод парольной фразы недоступен.")
+        return {"ok": False, "error": "SECURE_INPUT_UNAVAILABLE"}
+    if passphrase != confirmation:
+        print("Экспорт отменён: парольные фразы не совпадают.")
+        return {"ok": False, "error": "PASSPHRASE_MISMATCH"}
+    try:
+        result = create_encrypted_backup(
+            MEMORY_FILE,
+            str(task_manager.DEFAULT_STORE),
+            destination,
+            passphrase,
+            module_state_file=module_manager.STATE_PATH,
+        )
+    except EncryptedBackupError as error:
+        print("Экспорт не выполнен: " + str(error))
+        return {"ok": False, "error": str(error)}
+    finally:
+        passphrase = None
+        confirmation = None
+    print("\n✅ Зашифрованный экспорт создан.")
+    print("Файл: " + result["encrypted_file"])
+    print("Включено: " + ", ".join(result["included"]))
+    print("Парольная фраза не сохранялась. Не теряй её: восстановить её из файла невозможно.")
+    print("Для независимой копии перенеси этот файл на другое устройство или внешний носитель.")
+    return result
+
+
+def handle_encrypted_backup_verify_command():
+    """Authenticate and validate an encrypted backup without writing files."""
+    from memory.encrypted_backup import EncryptedBackupError, inspect_encrypted_backup
+
+    source = input("Путь к файлу .pabenc: ").strip()
+    if not source:
+        return {"ok": False, "error": "SOURCE_REQUIRED"}
+    try:
+        passphrase = _read_hidden_passphrase("Парольная фраза: ")
+        result = inspect_encrypted_backup(source, passphrase)
+    except EncryptedBackupError as error:
+        print("Проверка не пройдена: " + str(error))
+        return {"ok": False, "error": str(error)}
+    except Exception:
+        print("Проверка отменена: безопасный ввод пароля недоступен.")
+        return {"ok": False, "error": "SECURE_INPUT_UNAVAILABLE"}
+    finally:
+        passphrase = None
+    print("\n✅ Резервная копия аутентифицирована и проверена.")
+    print("Создана: " + str(result.get("created_at") or "не указано"))
+    print("Содержимое: " + ", ".join(result.get("files", [])))
+    print("Данные не записывались и не изменялись.")
+    return result
+
+
+def handle_encrypted_backup_decrypt_command():
+    """Decrypt an authenticated backup into a new staging directory only."""
+    from memory.encrypted_backup import EncryptedBackupError, decrypt_backup_to_directory
+
+    source = input("Путь к файлу .pabenc: ").strip()
+    staging = input("Новый каталог для расшифрованной staging-копии: ").strip()
+    if not source or not staging:
+        return {"ok": False, "error": "SOURCE_AND_STAGING_REQUIRED"}
+    try:
+        passphrase = _read_hidden_passphrase("Парольная фраза: ")
+        confirmation = _read_hidden_passphrase("Повтори парольную фразу: ")
+    except Exception:
+        print("Расшифровка отменена: безопасный ввод пароля недоступен.")
+        return {"ok": False, "error": "SECURE_INPUT_UNAVAILABLE"}
+    if passphrase != confirmation:
+        passphrase = None
+        confirmation = None
+        print("Расшифровка отменена: парольные фразы не совпадают.")
+        return {"ok": False, "error": "PASSPHRASE_MISMATCH"}
+    try:
+        result = decrypt_backup_to_directory(source, staging, passphrase)
+    except EncryptedBackupError as error:
+        print("Расшифровка не выполнена: " + str(error))
+        return {"ok": False, "error": str(error)}
+    except Exception:
+        print("Расшифровка не выполнена: внутренняя ошибка.")
+        return {"ok": False, "error": "BACKUP_STAGING_FAILED"}
+    finally:
+        passphrase = None
+        confirmation = None
+    print("\n✅ Файлы расшифрованы в staging-каталог.")
+    print("Каталог: " + result["staging_directory"])
+    print("Файлы: " + ", ".join(result["restored_files"]))
+    print("Рабочие хранилища Brain не изменялись.")
+    print("Проверь содержимое и только затем планируй отдельное восстановление.")
+    return result
+
+
+def handle_encrypted_backup_restore_command():
+    """Restore live stores only after an explicit typed confirmation."""
+    from memory.transactional_restore import (
+        TransactionalRestoreError,
+        restore_encrypted_backup_transactionally,
+    )
+
+    source = input("Путь к файлу .pabenc: ").strip()
+    if not source:
+        return {"ok": False, "error": "SOURCE_REQUIRED"}
+    confirmation = input('Для подтверждения восстановления введи ВОССТАНОВИТЬ: ').strip()
+    if confirmation != "ВОССТАНОВИТЬ":
+        print("Восстановление отменено. Рабочие хранилища не изменялись.")
+        return {"ok": False, "error": "RESTORE_NOT_CONFIRMED"}
+
+    try:
+        passphrase = _read_hidden_passphrase("Парольная фраза резервной копии: ")
+        repeated = _read_hidden_passphrase("Повтори парольную фразу: ")
+    except Exception:
+        print("Восстановление отменено: безопасный ввод пароля недоступен.")
+        return {"ok": False, "error": "SECURE_INPUT_UNAVAILABLE"}
+    if passphrase != repeated:
+        passphrase = None
+        repeated = None
+        print("Восстановление отменено: парольные фразы не совпадают.")
+        return {"ok": False, "error": "PASSPHRASE_MISMATCH"}
+
+    try:
+        result = restore_encrypted_backup_transactionally(
+            source,
+            passphrase,
+            MEMORY_FILE,
+            str(task_manager.DEFAULT_STORE),
+            module_manager.STATE_PATH,
+            confirmed=True,
+        )
+    except TransactionalRestoreError as error:
+        print("Восстановление не выполнено: " + str(error))
+        return {"ok": False, "error": str(error)}
+    except Exception:
+        print("Восстановление не выполнено: внутренняя ошибка.")
+        return {"ok": False, "error": "TRANSACTIONAL_RESTORE_FAILED"}
+    finally:
+        passphrase = None
+        repeated = None
+
+    try:
+        load_memory()
+        module_manager.load_state(force=True)
+        task_manager.recover_active_tasks()
+    except Exception:
+        print("⚠️ Данные восстановлены, но обновление состояния процесса требует перезапуска Brain.")
+        return result
+
+    print("\n✅ Восстановление завершено.")
+    print("Восстановлены хранилища: " + ", ".join(result["restored_files"]))
+    print("Проверки целостности и откат транзакции пройдены.")
+    return result
+
+
 
 def selfcheck_cmd():
     """Read-only самодиагностика: память, реестр, локальные модели, лог, диск."""
