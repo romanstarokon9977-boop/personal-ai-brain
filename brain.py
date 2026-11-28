@@ -4837,9 +4837,14 @@ def handle_encrypted_backup_restore_command():
         return {"ok": False, "error": "RESTORE_NOT_CONFIRMED"}
 
     shared_storage_confirmed = False
-    if is_shared_android_storage_path(MEMORY_FILE):
-        print("⚠️ ВНИМАНИЕ: файл памяти находится в общей памяти Android.")
-        print("Временный staging-файл восстановления также создаётся рядом с ним.")
+    _restore_targets = (
+        MEMORY_FILE,
+        str(task_manager.DEFAULT_STORE),
+        module_manager.STATE_PATH,
+    )
+    if any(is_shared_android_storage_path(path) for path in _restore_targets):
+        print("⚠️ ВНИМАНИЕ: одно из рабочих хранилищ находится в общей памяти Android.")
+        print("Временный staging-файл восстановления создаётся рядом с соответствующим целевым файлом.")
         shared_confirmation = input(
             "Для продолжения введи ПОДТВЕРЖДАЮ ОБЩЕЕ ХРАНИЛИЩЕ: "
         ).strip()
