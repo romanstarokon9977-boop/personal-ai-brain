@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -80,13 +81,19 @@ def record_tool_event(
                 flags |= os.O_NOFOLLOW
             fd = os.open(target, flags, 0o600)
             try:
+                metadata = os.fstat(fd)
+                if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
+                    raise OSError("UNSAFE_AUDIT_TARGET")
                 try:
                     os.fchmod(fd, 0o600)
                 except OSError:
                     pass
-                written = os.write(fd, encoded)
-                if written != len(encoded):
-                    raise OSError("AUDIT_SHORT_WRITE")
+                view = memoryview(encoded)
+                while view:
+                    written = os.write(fd, view)
+                    if written <= 0:
+                        raise OSError("AUDIT_SHORT_WRITE")
+                    view = view[written:]
                 os.fsync(fd)
             finally:
                 os.close(fd)
