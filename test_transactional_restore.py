@@ -84,7 +84,8 @@ class TransactionalRestoreTests(unittest.TestCase):
         for path, raw in self.before.items():
             with open(path, "rb") as handle:
                 self.assertEqual(handle.read(), raw)
-        self.assertFalse(os.path.exists(self.transactions))
+        self.assertTrue(os.path.isdir(self.transactions))
+        self.assertEqual(os.listdir(self.transactions), [])
 
     def test_failure_after_first_replace_rolls_back_every_store(self):
         changed = self._write_live_changes()
@@ -103,7 +104,8 @@ class TransactionalRestoreTests(unittest.TestCase):
         for path, raw in changed.items():
             with open(path, "rb") as handle:
                 self.assertEqual(handle.read(), raw)
-        self.assertFalse(os.path.exists(self.transactions))
+        self.assertTrue(os.path.isdir(self.transactions))
+        self.assertEqual(os.listdir(self.transactions), [])
 
     def test_startup_recovery_rolls_back_interrupted_restore(self):
         changed = self._write_live_changes()
@@ -126,7 +128,8 @@ class TransactionalRestoreTests(unittest.TestCase):
         for path, raw in changed.items():
             with open(path, "rb") as handle:
                 self.assertEqual(handle.read(), raw)
-        self.assertFalse(os.path.exists(self.transactions))
+        self.assertTrue(os.path.isdir(self.transactions))
+        self.assertEqual(os.listdir(self.transactions), [])
 
     def test_recovery_fails_closed_on_external_target_change(self):
         self._write_live_changes()
