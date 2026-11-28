@@ -76,7 +76,7 @@ def record_tool_event(
                 os.chmod(directory, 0o700)
             except OSError:
                 pass
-            flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+            flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NONBLOCK", 0)
             if hasattr(os, "O_NOFOLLOW"):
                 flags |= os.O_NOFOLLOW
             fd = os.open(target, flags, 0o600)
