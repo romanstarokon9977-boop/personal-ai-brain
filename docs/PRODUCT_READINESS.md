@@ -117,3 +117,14 @@ rejection and payload allowlisting.
 This is not yet device-accepted. The POCO F6 browser launch, Android loopback
 behavior, Termux process lifecycle and accessibility layout still require
 manual acceptance before release.
+
+
+## Termux onboarding candidate
+
+The repository now includes an idempotent Termux installer, a diagnostics
+script, optional cryptography requirements and uninstall guidance. CI validates
+the shell syntax. The scripts do not alter Brain memory, backups, model files,
+API credentials or Git branches.
+
+A release still requires on-device installation/upgrade testing and explicit
+verification of Android shared-storage privacy constraints.

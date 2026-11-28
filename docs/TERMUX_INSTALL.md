@@ -151,3 +151,26 @@ GitHub Actions CI выполняет компиляцию перечисленн
 - локальные сервисы — только те процессы, которые пользователь намеренно запустил.
 
 Устройство-специфичные проверки, резервное копирование и критерии выпуска описаны в [Product Readiness Register](PRODUCT_READINESS.md).
+
+
+## Installer and diagnostics scripts
+
+From the repository root inside Termux:
+
+    bash scripts/install_termux.sh
+
+For optional encrypted backup/restore support:
+
+    bash scripts/install_termux.sh --with-crypto
+
+The installer is idempotent. It installs core Termux packages and Python
+requirements, creates private runtime directories, and runs a syntax check.
+It does not pull Git changes, overwrite configuration, create or modify
+memory files, download local models, or print API credentials.
+
+Run diagnostics with:
+
+    bash scripts/doctor_termux.sh
+
+The diagnostic script reports only whether API keys are configured, never their
+values. It does not read memory contents or make external network requests.

@@ -81,3 +81,11 @@ OPENROUTER_API_KEY=test-only-placeholder python -m unittest discover -v
 - CI не проверяет Android permissions, GGUF-файлы, нагрев, RAM или длительную стабильность телефона.
 
 См. [Product Readiness Register](docs/PRODUCT_READINESS.md) для критериев выпуска.
+
+
+## Termux setup
+
+- Install: bash scripts/install_termux.sh
+- Optional encrypted backups: bash scripts/install_termux.sh --with-crypto
+- Diagnostics: bash scripts/doctor_termux.sh
+- Installation details: docs/TERMUX_INSTALL.md

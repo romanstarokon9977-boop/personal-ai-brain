@@ -48,6 +48,9 @@ jobs:
       - name: Install runtime dependency
         run: python -m pip install --disable-pip-version-check -r requirements.txt
 
+      - name: Validate Termux scripts
+        run: bash -n scripts/install_termux.sh scripts/doctor_termux.sh
+
       - name: Compile project modules and test modules
         run: |
           python -m py_compile \
