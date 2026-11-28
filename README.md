@@ -89,3 +89,6 @@ OPENROUTER_API_KEY=test-only-placeholder python -m unittest discover -v
 - Optional encrypted backups: bash scripts/install_termux.sh --with-crypto
 - Diagnostics: bash scripts/doctor_termux.sh
 - Installation details: docs/TERMUX_INSTALL.md
+
+
+- On-device acceptance after approved merges: python scripts/device_acceptance.py --require-main

@@ -184,3 +184,16 @@ grants, other apps may be able to read files there. The installer does not move
 or encrypt the existing memory file automatically. Treat this as a separate
 privacy decision; strict app-level isolation requires a planned migration and
 on-device validation.
+
+
+## On-device acceptance
+
+After the required PRs have been merged and the checkout is updated, run:
+
+    python scripts/device_acceptance.py --require-main
+
+This checks the Termux runtime, private runtime-directory permissions, local
+service ports, the loopback dashboard, audit integrity when available, and the
+full unittest suite. It never prints API-key values or reads memory contents.
+Warnings (for example, Android shared storage or an optional missing package)
+must be reviewed separately.

@@ -138,3 +138,13 @@ document access, other apps may be able to read it. This is separate from
 GitHub visibility, cloud routing and MCP access. Do not claim full device-level
 privacy until the operator decides whether to keep this location or migrate
 memory into Termux private app storage and completes a migration/restore test.
+
+
+## Device acceptance runner
+
+A single-command on-device acceptance runner is included. It checks Python and
+dependencies, private runtime directory permissions, local service ports,
+mobile dashboard loopback behavior, audit integrity when available, and the
+full unittest suite. It can optionally require a clean main checkout after all
+approved PRs have been merged. It does not read memory contents or display
+credential values.
