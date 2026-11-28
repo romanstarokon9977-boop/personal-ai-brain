@@ -47,7 +47,7 @@ class SensitiveCloudConsentTests(unittest.TestCase):
         self.assertEqual(result["error"], "SENSITIVE_DATA_BLOCKED")
 
     def test_one_request_consent_is_consumed_and_not_reused(self):
-        brain.state["cloud_sensitive_consent_until"] = time.time() + 120
+        brain.state["cloud_sensitive_consent_until"] = time.monotonic() + 120
         observed = []
 
         def fake_impl(task, route, messages, max_attempts=3):
@@ -70,7 +70,7 @@ class SensitiveCloudConsentTests(unittest.TestCase):
         self.assertFalse(brain._CLOUD_PERSONAL_CONSENT_ACTIVE.get())
 
     def test_local_route_does_not_consume_cloud_consent(self):
-        brain.state["cloud_sensitive_consent_until"] = time.time() + 120
+        brain.state["cloud_sensitive_consent_until"] = time.monotonic() + 120
         observed = []
 
         def fake_impl(task, route, messages, max_attempts=3):
@@ -83,10 +83,10 @@ class SensitiveCloudConsentTests(unittest.TestCase):
                 self.personal_messages(),
             )
         self.assertEqual(observed, [False])
-        self.assertGreater(brain.state.get("cloud_sensitive_consent_until", 0), time.time())
+        self.assertGreater(brain.state.get("cloud_sensitive_consent_until", 0), time.monotonic())
 
     def test_expired_consent_is_consumed_but_not_activated(self):
-        brain.state["cloud_sensitive_consent_until"] = time.time() - 1
+        brain.state["cloud_sensitive_consent_until"] = time.monotonic() - 1
         observed = []
 
         def fake_impl(task, route, messages, max_attempts=3):
@@ -102,7 +102,7 @@ class SensitiveCloudConsentTests(unittest.TestCase):
         self.assertNotIn("cloud_sensitive_consent_until", brain.state)
 
     def test_non_user_personal_context_does_not_consume_user_consent(self):
-        brain.state["cloud_sensitive_consent_until"] = time.time() + 120
+        brain.state["cloud_sensitive_consent_until"] = time.monotonic() + 120
         messages = [
             {"role": "user", "content": "ordinary request"},
             {"role": "assistant", "content": "My diagnosis is private"},
@@ -119,7 +119,7 @@ class SensitiveCloudConsentTests(unittest.TestCase):
                 "test", {"model": "test-model", "layer": "API"}, messages
             )
         self.assertEqual(observed, [False])
-        self.assertGreater(brain.state.get("cloud_sensitive_consent_until", 0), time.time())
+        self.assertGreater(brain.state.get("cloud_sensitive_consent_until", 0), time.monotonic())
         self.assertFalse(privacy_policy.contains_personal_user_input(messages))
 
     def test_consent_context_does_not_leak_into_other_threads(self):
@@ -152,7 +152,7 @@ class SensitiveCloudConsentTests(unittest.TestCase):
                 fallback.assert_not_called()
 
     def test_cloud_consent_command_grant_and_revoke(self):
-        with mock.patch("brain.time.time", return_value=1000):
+        with mock.patch("brain.time.monotonic", return_value=1000):
             granted = brain.handle_cloud_consent_command(
                 "облако разрешить личные данные один раз"
             )
