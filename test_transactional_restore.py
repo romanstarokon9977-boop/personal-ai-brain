@@ -175,6 +175,27 @@ class TransactionalRestoreTests(unittest.TestCase):
                 self.assertEqual(handle.read(), raw)
         self.assertEqual(os.listdir(self.transactions), [])
 
+    def test_android_shared_storage_alias_normalizes_memory_target(self):
+        realpath = os.path.realpath
+        alias_parent = "/storage/emulated/0/Documents/AI_Brain"
+        canonical_parent = "/mnt/runtime/default/emulated/0/Documents/AI_Brain"
+
+        def fake_realpath(path):
+            if path == alias_parent:
+                return canonical_parent
+            return realpath(path)
+
+        with mock.patch.object(restore.os.path, "realpath", side_effect=fake_realpath):
+            with mock.patch.object(restore.os.path, "isdir", return_value=True):
+                with mock.patch.object(restore.os.path, "islink", return_value=False):
+                    target = restore._safe_target_path(
+                        "/storage/emulated/0/Documents/AI_Brain/brain_memory.json"
+                    )
+        self.assertEqual(
+            target,
+            "/mnt/runtime/default/emulated/0/Documents/AI_Brain/brain_memory.json",
+        )
+
     def test_known_android_termux_home_alias_normalizes_transaction_root(self):
         realpath = os.path.realpath
         alias_root = "/data/data/com.termux/files/home/.personal_ai_brain/restore_transactions"
