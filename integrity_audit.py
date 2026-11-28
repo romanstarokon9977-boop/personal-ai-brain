@@ -218,8 +218,9 @@ def collect_integrity_report(
     ]
     backups = inspect_backup_directory(backup_dir)
     all_files = files + stores
-    # Critical code files must exist and be readable. Missing runtime stores
-    # remain warnings because a first-run Brain may not have created them yet.
+    # Critical code files must exist and be readable. The module manager
+    # deliberately does not create module_state.json on first run; its absence
+    # is a documented uninitialized state, not missing runtime data.
     failures = [
         item for item in files
         if item["status"] != "OK"
@@ -227,9 +228,11 @@ def collect_integrity_report(
         item for item in stores
         if item["status"] not in {"OK", "MISSING"}
     ]
+    optional_missing_stores = {"module_state"}
     missing_stores = [
         item["label"] for item in stores
         if item["status"] == "MISSING"
+        and item["label"] not in optional_missing_stores
     ]
     warnings = []
     if any(item["baseline"] == "NOT_CONFIGURED" for item in files):
