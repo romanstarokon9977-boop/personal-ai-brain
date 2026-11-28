@@ -63,7 +63,6 @@ class ActionAuditTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertFalse(os.path.exists(self.path))
 
-
     def test_rejects_symlink_targets(self):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         target = os.path.join(self.root, "private_target")
@@ -96,6 +95,30 @@ class ActionAuditTests(unittest.TestCase):
         with open(target, encoding="utf-8") as handle:
             self.assertEqual(handle.read(), "do-not-modify")
 
+    def test_rejects_symlink_audit_directory(self):
+        outside = os.path.join(self.root, "outside")
+        os.mkdir(outside)
+        os.symlink(outside, os.path.dirname(self.path))
+        result = record_tool_event(
+            "read_file", "AUTO", "policy_auto", "READ_ONLY_ALLOWLIST", "SUCCESS",
+            path=self.path,
+        )
+        self.assertFalse(result["ok"])
+        self.assertFalse(os.path.exists(os.path.join(outside, "actions.jsonl")))
+
+    def test_rejects_symlink_parent_directory(self):
+        outside = os.path.join(self.root, "outside")
+        os.mkdir(outside)
+        parent = os.path.join(self.root, "private_parent")
+        os.symlink(outside, parent)
+        path = os.path.join(parent, "audit", "actions.jsonl")
+        result = record_tool_event(
+            "read_file", "AUTO", "policy_auto", "READ_ONLY_ALLOWLIST", "SUCCESS",
+            path=path,
+        )
+        self.assertFalse(result["ok"])
+        self.assertFalse(os.path.exists(os.path.join(outside, "audit")))
+
     def test_restrictive_directory_and_file_permissions(self):
         result = record_tool_event(
             "read_file", "AUTO", "policy_auto", "READ_ONLY_ALLOWLIST", "SUCCESS",
@@ -104,7 +127,6 @@ class ActionAuditTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(self.path)).st_mode), 0o700)
         self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
-
 
     @unittest.skipUnless(hasattr(os, "mkfifo"), "FIFO is not supported")
     def test_special_file_target_is_rejected_without_blocking(self):
