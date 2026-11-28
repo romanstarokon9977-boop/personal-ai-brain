@@ -62,7 +62,6 @@ button{border:1px solid #42536c;border-radius:12px;background:#24344b;color:#fff
 <script>
 (() => {
  const token = new URLSearchParams(location.search).get("token") || "";
- history.replaceState(null, "", location.pathname);
  const byId = id => document.getElementById(id);
  const set = (id, value) => { byId(id).textContent = value == null ? "—" : String(value); };
  const pairs = obj => Object.entries(obj || {}).map(([k,v]) => k + ": " + v).join(" · ") || "нет данных";
