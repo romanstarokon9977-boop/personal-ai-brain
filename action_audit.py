@@ -90,8 +90,6 @@ def _error_code(value: object) -> str:
     )):
         return "REDACTED"
     return _enum_code(value, _ALLOWED_ERRORS)
-allback
-    return text.upper()
 
 
 def _open_private_directory(directory: str) -> int:
