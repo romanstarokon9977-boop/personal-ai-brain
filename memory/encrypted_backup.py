@@ -126,28 +126,33 @@ def _read_source(
         if required:
             raise EncryptedBackupError(label + "_PATH_REQUIRED")
         return None
-    if os.path.islink(path):
-        raise EncryptedBackupError(label + "_SYMLINK_REJECTED")
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    descriptor = None
     try:
-        metadata = os.stat(path, follow_symlinks=False)
-    except FileNotFoundError:
-        if required:
-            raise EncryptedBackupError(label + "_MISSING")
-        return None
-    except OSError as exc:
-        raise EncryptedBackupError(label + "_UNREADABLE") from exc
-    if not stat.S_ISREG(metadata.st_mode):
-        raise EncryptedBackupError(label + "_NOT_REGULAR_FILE")
-    if metadata.st_size > max_bytes:
-        raise EncryptedBackupError(label + "_TOO_LARGE")
-    try:
-        with open(path, "rb") as handle:
+        descriptor = os.open(path, flags)
+        metadata = os.fstat(descriptor)
+        if not stat.S_ISREG(metadata.st_mode):
+            raise EncryptedBackupError(label + "_NOT_REGULAR_FILE")
+        if metadata.st_size > max_bytes:
+            raise EncryptedBackupError(label + "_TOO_LARGE")
+        with os.fdopen(descriptor, "rb") as handle:
+            descriptor = None
             raw = handle.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            raise EncryptedBackupError(label + "_TOO_LARGE")
+        return raw
+    except FileNotFoundError as exc:
+        if required:
+            raise EncryptedBackupError(label + "_MISSING") from exc
+        return None
+    except EncryptedBackupError:
+        raise
     except OSError as exc:
         raise EncryptedBackupError(label + "_UNREADABLE") from exc
-    if len(raw) > max_bytes:
-        raise EncryptedBackupError(label + "_TOO_LARGE")
-    return raw
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
 
 
 def _validate_memory(raw: bytes) -> None:
@@ -341,6 +346,7 @@ def _validate_archive(archive_raw: bytes) -> dict:
     if (
         not isinstance(manifest, dict)
         or manifest.get("format") != "personal-ai-brain-backup"
+        or type(manifest.get("version")) is not int
         or manifest.get("version") != _VERSION
         or not isinstance(manifest.get("files"), dict)
         or set(manifest["files"]) != set(files)
