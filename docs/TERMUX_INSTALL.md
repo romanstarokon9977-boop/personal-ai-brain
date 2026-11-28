@@ -174,3 +174,13 @@ Run diagnostics with:
 
 The diagnostic script reports only whether API keys are configured, never their
 values. It does not read memory contents or make external network requests.
+
+
+## Android storage privacy
+
+The configured Documents/AI_Brain memory location is Android shared storage,
+not Termux's private app storage. Depending on Android permissions and user
+grants, other apps may be able to read files there. The installer does not move
+or encrypt the existing memory file automatically. Treat this as a separate
+privacy decision; strict app-level isolation requires a planned migration and
+on-device validation.

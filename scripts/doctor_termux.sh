@@ -42,6 +42,9 @@ for name in ("audit", "restore_transactions"):
 
 memory = pathlib.Path("/storage/emulated/0/Documents/AI_Brain/brain_memory.json")
 print("Canonical memory file:", "present" if memory.is_file() else "not found")
+if str(memory).startswith("/storage/emulated/0/"):
+    print("Storage privacy: WARNING — Android shared storage, not Termux private app storage.")
+    print("Other apps with broad storage access or a user-granted file permission may be able to read it.")
 if memory.exists():
     print("Canonical memory file readable:", "yes" if os.access(memory, os.R_OK) else "no")
 

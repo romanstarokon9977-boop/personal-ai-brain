@@ -128,3 +128,13 @@ API credentials or Git branches.
 
 A release still requires on-device installation/upgrade testing and explicit
 verification of Android shared-storage privacy constraints.
+
+
+## Outstanding local-storage privacy decision
+
+The canonical memory file currently resides in Android shared storage.
+Depending on Android version, broad storage permissions and user-granted
+document access, other apps may be able to read it. This is separate from
+GitHub visibility, cloud routing and MCP access. Do not claim full device-level
+privacy until the operator decides whether to keep this location or migrate
+memory into Termux private app storage and completes a migration/restore test.
