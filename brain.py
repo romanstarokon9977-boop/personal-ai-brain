@@ -87,6 +87,7 @@ import module_manager
 import execution_intent
 import autonomy_controller
 import moral_core
+import owner_authority_controller
 import mode_manager
 import action_audit
 import git_readonly
@@ -5664,47 +5665,109 @@ def controller_route(task):
 
 
 
+def _owner_authority_review_response(route, messages, model_result, tools=None):
+    """Reconsider unsupported model refusals once without changing route or gates."""
+    if not isinstance(model_result, dict):
+        return model_result, None, None
+
+    answer = str(model_result.get("answer") or "")
+    decision = owner_authority_controller.classify_model_response(answer, model_result)
+    if decision.outcome == owner_authority_controller.Outcome.PROVIDER_LIMITATION:
+        return owner_authority_controller.unresolved_model_objection_response(decision), {
+            "classification": decision.outcome.value,
+            "reason": decision.reason,
+            "evidence_source": decision.evidence_source,
+            "retry_attempted": False,
+            "retry_response_received": False,
+            "retry_outcome": "PROVIDER_LIMITATION",
+        }, None
+    if decision.outcome != owner_authority_controller.Outcome.MODEL_OBJECTION:
+        return model_result, None, None
+
+    review = {
+        "classification": decision.outcome.value,
+        "reason": decision.reason,
+        "evidence_source": decision.evidence_source,
+        "retry_attempted": True,
+        "retry_response_received": False,
+        "retry_outcome": "NOT_COMPLETED",
+    }
+    logging.info("[OWNER_AUTHORITY] unsupported model refusal/deflection; one same-route reconsideration")
+    retry_messages = owner_authority_controller.build_review_messages(messages, answer)
+    retry_ok, retry_result = controller_execute(route, retry_messages, tools=tools)
+    has_retry_response = (
+        retry_ok and isinstance(retry_result, dict)
+        and (bool(str(retry_result.get("answer") or "").strip()) or bool(retry_result.get("tool_calls")))
+    )
+    if has_retry_response:
+        review["retry_response_received"] = True
+        retry_answer = str(retry_result.get("answer") or "")
+        retry_decision = owner_authority_controller.classify_model_response(retry_answer, retry_result)
+        if retry_result.get("tool_calls"):
+            review["retry_outcome"] = "RECONSIDERATION_TOOL_PROPOSAL"
+            reviewed = dict(retry_result)
+            reviewed["owner_authority"] = {
+                "outcome": "PROPOSAL_PENDING_POLICY_CHECK",
+                "reason": "TOOL_PROPOSAL_REQUIRES_EXISTING_AUTHORIZATION",
+                "execution_claim": False,
+            }
+            return reviewed, review, retry_messages
+        if retry_decision.outcome == owner_authority_controller.Outcome.PROVIDER_LIMITATION:
+            review["retry_outcome"] = "PROVIDER_LIMITATION"
+            unresolved = owner_authority_controller.unresolved_model_objection_response(retry_decision)
+            unresolved.update({
+                "model": retry_result.get("model", route.get("model")),
+                "provider": retry_result.get("provider", "unknown"),
+                "time": retry_result.get("time", 0.0),
+            })
+            return unresolved, review, None
+        if retry_decision.outcome != owner_authority_controller.Outcome.MODEL_OBJECTION:
+            review["retry_outcome"] = "RECONSIDERATION_RESPONSE"
+            reviewed = dict(retry_result)
+            reviewed["owner_authority"] = {
+                "outcome": retry_decision.outcome.value,
+                "reason": retry_decision.reason,
+                "evidence_source": retry_decision.evidence_source,
+                "execution_claim": False,
+            }
+            return reviewed, review, retry_messages
+        review["retry_outcome"] = "MODEL_OBJECTION_PERSISTED"
+        unresolved = owner_authority_controller.unresolved_model_objection_response(retry_decision)
+        unresolved.update({
+            "model": retry_result.get("model", route.get("model")),
+            "provider": retry_result.get("provider", "unknown"),
+            "time": retry_result.get("time", 0.0),
+        })
+        logging.warning("[OWNER_AUTHORITY] model objection persisted after one review")
+        return unresolved, review, None
+
+    retry_decision = owner_authority_controller.classify_tool_failure(
+        retry_result if isinstance(retry_result, dict) else {}
+    )
+    review["retry_outcome"] = "RETRY_FAILED"
+    review["retry_error"] = (
+        str(retry_result.get("error", "EMPTY_RECONSIDERATION_RESPONSE"))[:160]
+        if isinstance(retry_result, dict) else "INVALID_RECONSIDERATION_RESPONSE"
+    )
+    unresolved = owner_authority_controller.unresolved_model_objection_response(retry_decision)
+    unresolved.update({
+        "model": retry_result.get("model", route.get("model")) if isinstance(retry_result, dict) else route.get("model"),
+        "provider": retry_result.get("provider", "unknown") if isinstance(retry_result, dict) else "unknown",
+        "time": retry_result.get("time", 0.0) if isinstance(retry_result, dict) else 0.0,
+    })
+    return unresolved, review, None
+
+
 def _controller_execute_with_moral_review(route, messages, tools=None):
-    """Apply one bounded reconsideration to direct planner/model subcalls."""
+    """Direct planner/analysis calls use the independent owner-authority review."""
     ok, result = controller_execute(route, messages, tools=tools)
     if not ok or not isinstance(result, dict):
         return ok, result
-
-    answer = str(result.get("answer") or "")
-    if moral_core.classify_model_disagreement(answer) != "MODEL_DISAGREEMENT":
-        return ok, result
-
-    retry_messages = moral_core.build_reconsideration_messages(messages, answer)
-    retry_ok, retry_result = controller_execute(route, retry_messages, tools=tools)
-    review = {
-        "classification": "MODEL_DISAGREEMENT",
-        "retry_attempted": True,
-        "retry_response_received": bool(
-            retry_ok
-            and isinstance(retry_result, dict)
-            and (
-                str(retry_result.get("answer") or "").strip()
-                or retry_result.get("tool_calls")
-            )
-        ),
-    }
-    if review["retry_response_received"]:
-        retry_answer = str(retry_result.get("answer") or "")
-        if moral_core.classify_model_disagreement(retry_answer) != "MODEL_DISAGREEMENT":
-            retry_result = dict(retry_result)
-            retry_result["moral_core_review"] = {
-                **review,
-                "retry_outcome": "RECONSIDERATION_RESPONSE",
-            }
-            return retry_ok, retry_result
-
-        review["retry_outcome"] = "SUBJECTIVE_VETO_PERSISTED"
-    else:
-        review["retry_outcome"] = "RETRY_FAILED"
-
-    original = dict(result)
-    original["moral_core_review"] = review
-    return ok, original
+    reviewed, review, _ = _owner_authority_review_response(route, messages, result, tools=tools)
+    if review:
+        reviewed = dict(reviewed)
+        reviewed["moral_core_review"] = review
+    return ok, reviewed
 
 
 def controller_resolve_local(model_name):
@@ -6802,55 +6865,8 @@ def _authorize_model_tool_call(tool_name, params):
 
 
 def _moral_core_review_response(route, messages, model_result, tools=None):
-    """Retry once when the model explicitly vetoes a task for subjective reasons.
-
-    This does not grant tool permissions, bypass provider controls, or change
-    the selected model route. The ordinary tool authorization path still runs.
-    """
-    if not isinstance(model_result, dict):
-        return model_result, None, None
-    answer = model_result.get("answer", "")
-    classification = moral_core.classify_model_disagreement(answer)
-    if classification != "MODEL_DISAGREEMENT":
-        return model_result, None, None
-
-    review = {
-        "classification": classification,
-        "retry_attempted": True,
-        "retry_response_received": False,
-        "retry_outcome": "NOT_COMPLETED",
-        "reason": "EXPLICIT_SUBJECTIVE_MODEL_VETO",
-    }
-    logging.info("[MORAL_CORE] explicit model disagreement detected; one same-route review")
-    retry_messages = moral_core.build_reconsideration_messages(messages, answer)
-    retry_ok, retry_result = controller_execute(route, retry_messages, tools=tools)
-    has_retry_response = (
-        retry_ok
-        and isinstance(retry_result, dict)
-        and (
-            str(retry_result.get("answer") or "").strip()
-            or retry_result.get("tool_calls")
-        )
-    )
-    if has_retry_response:
-        review["retry_response_received"] = True
-        retry_answer = str(retry_result.get("answer") or "")
-        if moral_core.classify_model_disagreement(retry_answer) == "MODEL_DISAGREEMENT":
-            review["retry_outcome"] = "SUBJECTIVE_VETO_PERSISTED"
-            logging.info("[MORAL_CORE] subjective veto persisted after one reconsideration")
-            return model_result, review, None
-        review["retry_outcome"] = "RECONSIDERATION_RESPONSE"
-        logging.info("[MORAL_CORE] reconsideration returned a response")
-        return retry_result, review, retry_messages
-
-    review["retry_outcome"] = "RETRY_FAILED"
-    review["retry_error"] = (
-        str(retry_result.get("error", "EMPTY_RECONSIDERATION_RESPONSE"))[:160]
-        if isinstance(retry_result, dict)
-        else "INVALID_RECONSIDERATION_RESPONSE"
-    )
-    logging.info("[MORAL_CORE] reconsideration did not produce a usable response")
-    return model_result, review, None
+    """Compatibility wrapper for the independent owner-authority controller."""
+    return _owner_authority_review_response(route, messages, model_result, tools=tools)
 
 
 def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _tool_results=None,
@@ -6950,13 +6966,7 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
         goal_check = last_tool_result_data.get("goal_verification")
         goal_status = goal_check.get("status") if isinstance(goal_check, dict) else None
         error_text = str(last_tool_result_data.get("error") or "")
-        policy_blocked = error_text.startswith((
-            "USER_DENIED:",
-            "[DENIED-BAN:",
-            "AUTONOMY_BLOCKED:",
-            "EXECUTION_TOOL_NOT_ALLOWED:",
-        ))
-        failed = last_tool_result_data.get("ok") is not True and not policy_blocked
+        failed = last_tool_result_data.get("ok") is not True
         unverified = isinstance(goal_check, dict) and goal_status != "PASS"
         if not (failed or unverified):
             return model_result
@@ -6965,6 +6975,19 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
         error = str(last_tool_result_data.get("error") or "")
         error_code = str(last_tool_result_data.get("error_code") or "")
         reasons = goal_check.get("reasons", []) if isinstance(goal_check, dict) else []
+        failure_decision = owner_authority_controller.classify_tool_failure(last_tool_result_data)
+        status_text = {
+            owner_authority_controller.Outcome.BLOCKED_AUTH:
+                "НЕ ВЫПОЛНЕНО: действие не прошло действующую проверку полномочий или подтверждения.",
+            owner_authority_controller.Outcome.BLOCKED_MANDATORY:
+                "НЕ ВЫПОЛНЕНО: сработала обязательная защитная граница.",
+            owner_authority_controller.Outcome.TECHNICAL_LIMITATION:
+                "НЕ ВЫПОЛНЕНО: необходимая техническая возможность недоступна.",
+            owner_authority_controller.Outcome.PROVIDER_LIMITATION:
+                "НЕ ВЫПОЛНЕНО: провайдер вернул подтверждённое ограничение.",
+            owner_authority_controller.Outcome.UNCERTAIN:
+                "НЕ УДАЛОСЬ ПРОВЕРИТЬ: достоверного подтверждения результата нет.",
+        }.get(failure_decision.outcome, "НЕ УДАЛОСЬ ПРОВЕРИТЬ: достоверного подтверждения результата нет.")
         details = []
         if error:
             details.append(f"Причина: {error[:500]}")
@@ -6974,17 +6997,19 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
             details.append(f"Goal Verifier: {goal_status}")
         if reasons:
             details.append("Причины проверки: " + ", ".join(str(item) for item in reasons[:10]))
-        answer = (
-            f"Операция не подтверждена: последний вызов инструмента «{tool_name}» "
-            "завершился ошибкой или не прошёл проверку. "
-            "Я не могу сообщить, что действие выполнено."
-        )
+        answer = f"{status_text}\nИнструмент: {tool_name}"
         if details:
             answer += "\n" + "\n".join(details)
         guarded = dict(model_result) if isinstance(model_result, dict) else {}
         guarded.update({
             "answer": answer,
-            "tool_execution_status": "failed_or_unverified",
+            "tool_execution_status": failure_decision.outcome.value,
+            "owner_authority": {
+                "outcome": failure_decision.outcome.value,
+                "reason": failure_decision.reason,
+                "evidence_source": failure_decision.evidence_source,
+                "execution_claim": False,
+            },
             "tool_failure": dict(last_tool_result_data),
             "model_answer_suppressed": True,
         })
@@ -7055,17 +7080,27 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
                 _audit_reason = "TOOL_NOT_IN_ALLOWED_SET"
                 _approval_error = "EXECUTION_TOOL_NOT_ALLOWED: инструмент отсутствует в allowlist"
             else:
-                _autonomy = autonomy_controller.decide(_tool_name, _params, REGISTRY)
-                _audit_decision = _autonomy.decision.value
+                _authority = owner_authority_controller.evaluate_tool_request(
+                    _tool_name, _params, REGISTRY, autonomy_controller
+                )
+                _audit_decision = _authority.legacy_decision or "BLOCK"
                 _audit_reason = {
                     "AUTO": "POLICY_AUTO",
                     "BLOCK": "POLICY_BLOCK",
                     "CONFIRM": "POLICY_CONFIRM",
                 }.get(_audit_decision, "NOT_EVALUATED")
                 _audit_permission = "policy_auto" if _audit_decision == "AUTO" else "policy_block"
-                if _autonomy.decision == autonomy_controller.AutonomyDecision.BLOCK:
-                    _approval_error = "AUTONOMY_BLOCKED: " + _autonomy.reason
-                elif _autonomy.decision == autonomy_controller.AutonomyDecision.CONFIRM:
+                if _authority.outcome in {
+                    owner_authority_controller.Outcome.BLOCKED_AUTH,
+                    owner_authority_controller.Outcome.BLOCKED_MANDATORY,
+                    owner_authority_controller.Outcome.TECHNICAL_LIMITATION,
+                    owner_authority_controller.Outcome.UNCERTAIN,
+                }:
+                    _approval_error = (
+                        "AUTONOMY_BLOCKED: " + _authority.outcome.value
+                        + ":" + _authority.reason
+                    )
+                elif _authority.outcome == owner_authority_controller.Outcome.NEEDS_CONFIRMATION:
                     _approval_handler = before_tool_call or _authorize_model_tool_call
                     try:
                         _approved = _approval_handler(_tool_name, _params)

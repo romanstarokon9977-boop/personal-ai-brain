@@ -213,7 +213,7 @@ class ToolBridgeAutonomyIntegrationTests(unittest.TestCase):
             if message.get("role") == "tool"
         ]
         self.assertTrue(
-            any("AUTONOMY_BLOCKED: UNKNOWN_TOOL" in message.get("content", "")
+            any("AUTONOMY_BLOCKED: TECHNICAL_LIMITATION:UNKNOWN_TOOL" in message.get("content", "")
                 for message in returned_tool_messages),
             "Tool Bridge must return the controller's explicit BLOCK reason",
         )

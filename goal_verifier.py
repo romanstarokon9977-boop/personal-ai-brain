@@ -141,6 +141,60 @@ def verify_goal_result(
 
         return _result("PASS", tool_name, ["TOOL_CATALOG_SCHEMA_AND_POLICY_METADATA_CONFIRMED"])
 
+    if tool_name == "self_improvement_report":
+        output = tool_result.get("result")
+        if not isinstance(output, dict):
+            return _result("FAIL", tool_name, ["SELF_IMPROVEMENT_REPORT_RESULT_INVALID"])
+        if type(output.get("schema_version")) is not int or output.get("schema_version") != 1:
+            return _result("FAIL", tool_name, ["SELF_IMPROVEMENT_REPORT_SCHEMA_INVALID"])
+        status = output.get("status")
+        if not isinstance(status, str) or status not in {
+            "HEALTHY", "WARNING", "DEGRADED", "UNKNOWN"
+        }:
+            return _result("FAIL", tool_name, ["SELF_IMPROVEMENT_REPORT_STATUS_INVALID"])
+        if output.get("mutations_performed") is not False:
+            return _result("FAIL", tool_name, ["SELF_IMPROVEMENT_REPORT_NOT_READ_ONLY"])
+        checks = output.get("checks")
+        if not isinstance(checks, dict):
+            return _result("FAIL", tool_name, ["SELF_IMPROVEMENT_REPORT_CHECKS_INVALID"])
+        allowed_check_states = {"OK", "WARNING", "ERROR", "UNKNOWN"}
+        if any(
+            not isinstance(key, str) or not key.strip()
+            or not isinstance(value, str) or value not in allowed_check_states
+            for key, value in checks.items()
+        ):
+            return _result("FAIL", tool_name, ["SELF_IMPROVEMENT_REPORT_CHECK_STATE_INVALID"])
+        findings = output.get("findings")
+        if not isinstance(findings, list):
+            return _result("FAIL", tool_name, ["SELF_IMPROVEMENT_REPORT_FINDINGS_INVALID"])
+        for finding in findings:
+            if not isinstance(finding, dict):
+                return _result("FAIL", tool_name, ["SELF_IMPROVEMENT_REPORT_FINDING_INVALID"])
+            if (
+                not isinstance(finding.get("code"), str) or not finding["code"].strip()
+                or not isinstance(finding.get("severity"), str)
+                or finding.get("severity") not in allowed_check_states
+                or not isinstance(finding.get("evidence"), str)
+            ):
+                return _result("FAIL", tool_name, ["SELF_IMPROVEMENT_REPORT_FINDING_FIELDS_INVALID"])
+        quality = output.get("quality")
+        if quality is not None and not isinstance(quality, dict):
+            return _result("FAIL", tool_name, ["SELF_IMPROVEMENT_REPORT_QUALITY_INVALID"])
+        if isinstance(quality, dict) and "storage" in quality:
+            storage = quality.get("storage")
+            if (
+                not isinstance(storage, dict)
+                or storage.get("status") != "READ_OK"
+                or isinstance(storage.get("event_count"), bool)
+                or not isinstance(storage.get("event_count"), int)
+                or storage["event_count"] < 0
+            ):
+                return _result("FAIL", tool_name, ["SELF_IMPROVEMENT_REPORT_QUALITY_STORAGE_INVALID"])
+        return _result(
+            "PASS", tool_name,
+            ["SELF_IMPROVEMENT_REPORT_SCHEMA_VALID", "READ_ONLY_FLAG_CONFIRMED"],
+        )
+
     if tool_name == "write_file":
         path = params.get("path")
         expected = params.get("content")

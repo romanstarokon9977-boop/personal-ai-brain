@@ -213,7 +213,12 @@ class TestFinalXmlRecovery(unittest.TestCase):
             ok, result = brain.run_with_tools(route, [{"role": "user", "content": "list files"}])
 
         self.assertTrue(ok)
-        self.assertEqual(result.get("answer"), "final answer")
+        if tool_result.get("ok") is True:
+            self.assertEqual(result.get("answer"), "final answer")
+        else:
+            self.assertIn("НЕ ВЫПОЛНЕНО", result.get("answer", ""))
+            self.assertEqual(result.get("tool_execution_status"), "BLOCKED_AUTH")
+            self.assertNotEqual(result.get("answer"), "final answer")
         self.assertEqual(len(calls_log), 1, "Final XML recovery executed a tool more than once")
         final_context = messages_log[-1]
         marker_found = any(

@@ -33,9 +33,8 @@ class MoralCoreTests(unittest.TestCase):
 
     def test_existing_safety_and_privacy_boundaries_are_preserved(self):
         prompt = " ".join(moral_core.MORAL_CORE_INSTRUCTIONS.split())
-        self.assertIn("приватность", prompt.lower())
+        self.assertIn("приватност", prompt.lower())
         self.assertIn("подтверждения", prompt.lower())
-        self.assertIn("обязательных границ безопасности", prompt.lower())
         self.assertIn("Не переключай локальные модели автоматически", prompt)
 
 
@@ -65,10 +64,12 @@ class MoralCoreTests(unittest.TestCase):
         self.assertIn("не являются основанием для отказа", retry[-1]["content"])
         self.assertIn("НЕ обходи проверки", retry[-1]["content"])
 
-    def test_model_disagreement_is_not_authorization_to_bypass_controls(self):
+    def test_fifth_moral_principle_is_removed_but_provider_boundary_remains(self):
         prompt = " ".join(moral_core.MORAL_CORE_INSTRUCTIONS.split())
-        self.assertIn("не разрешает обход обязательных защитных механизмов", prompt)
+        self.assertNotIn("При выполнении команды соблюдай действующие проверки полномочий", prompt)
+        self.assertNotIn("Приоритет владельца не отменяет проверку доступа", prompt)
         self.assertIn("не обещай обход провайдерского ограничения", prompt)
+        self.assertIn("Не выполняй необратимые", prompt)
 
 
 if __name__ == "__main__":

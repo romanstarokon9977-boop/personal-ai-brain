@@ -2,17 +2,16 @@
 
 ## Status
 
-Architecture contract for the next runtime implementation. This document does not claim that the controller is implemented or active.
+Runtime implementation is present on the `feat/owner-authority-runtime` branch. CI and POCO F6 / Termux validation are pending; this document does not claim device validation or universal provider compliance.
 
 ## Audit finding
 
 The current Moral Core is model guidance, not an independent authority mechanism:
 
-- `moral_core.py` supplies prompt text and phrase-based classification.
-- `brain.py` retries selected subjective-veto phrases once, using the same model route.
-- A generic refusal or an administrator-deflection response can still become the user-visible answer when it does not match the current detector.
-- `autonomy_controller.py` independently authorizes tool calls, but it does not decide whether a plain-text model refusal is a valid reason to stop.
-- Therefore, the model's natural-language answer currently has more control over the final conversational outcome than the Moral Core design intends.
+- `moral_core.py` supplies model guidance.
+- `owner_authority_controller.py` classifies model-only refusals as non-authoritative objections and uses actual registry / authorization results for tool decisions.
+- `brain.py` performs one same-route reconsideration for generic refusals and administrator deflections, and returns a truthful `UNCERTAIN` status if the model persists.
+- `autonomy_controller.py` remains the execution authorization source; the new controller does not grant permissions or bypass its decision.
 
 ## Required architecture
 
@@ -63,7 +62,7 @@ For requests about Brain itself, the controller must inspect Brain's actual regi
 - Local model selection remains manual; model locks, routing and fallback behavior are unchanged.
 - No private memory or secrets are added to GitHub or external model context.
 
-## Required tests before runtime integration
+## Runtime integration and validation
 
 1. A normal informational request is not blocked by model preference language.
 2. A request to inspect a Brain-owned feature is resolved against the actual registry, not an invented administrator.
@@ -78,13 +77,12 @@ For requests about Brain itself, the controller must inspect Brain's actual regi
 
 ## Rollout sequence
 
-1. Add the policy result types and pure deterministic evaluator.
-2. Add unit tests for every outcome and evidence source.
-3. Integrate the evaluator at the tool-proposal and final-response boundaries without changing the model router.
-4. Add end-to-end regression tests for the owner's administrator-deflection example.
-5. Run CI on supported Python versions.
-6. Pull to POCO F6 / Termux and run the targeted tests plus the live Brain scenario.
-7. Merge only after the runtime behavior is demonstrated on device.
+1. Policy result types and a pure evaluator are implemented in `owner_authority_controller.py`.
+2. Unit tests cover allow, confirmation, authorization block, mandatory block, technical limitation, provider metadata, uncertainty and model objections.
+3. The evaluator is integrated into the Tool Bridge authorization boundary and same-route response reconsideration; model routing is unchanged.
+4. `goal_verifier.py` now validates the read-only `self_improvement_report` contract.
+5. CI on Python 3.11 / 3.14 and Termux script validation must pass.
+6. Pull to POCO F6 / Termux and run the targeted tests plus the live Brain scenario before calling the behavior device-verified.
 
 ## Explicit non-goal
 

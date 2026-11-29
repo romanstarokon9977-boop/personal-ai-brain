@@ -71,7 +71,9 @@ class OperatingModeDispatchTests(unittest.TestCase):
                                     allowed_tool_names={"read_file", "write_file"},
                                 )
             self.assertTrue(ok)
-            self.assertEqual(result["answer"], "The write was blocked.")
+            self.assertIn("НЕ ВЫПОЛНЕНО", result["answer"])
+            self.assertEqual(result["tool_execution_status"], "BLOCKED_AUTH")
+            self.assertIn("EXECUTION_TOOL_NOT_ALLOWED", result["tool_failure"]["error"])
             execute.assert_not_called()
         finally:
             brain.ACTIVE_MODE = original
