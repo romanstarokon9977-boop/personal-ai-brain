@@ -169,7 +169,7 @@ class MoralCoreRuntimeTests(unittest.TestCase):
             (True, self._result(refusal)),
             (True, self._result("Команда относится к Brain; проверяю полномочия владельца.")),
         ]
-        with patch.object(brain, "controller_execute", side_effect=responses) as call, \\
+        with patch.object(brain, "controller_execute", side_effect=responses) as call, \
              patch.object(brain, "get_tool_definitions", return_value=[]):
             ok, result = brain.run_with_tools(
                 route,
