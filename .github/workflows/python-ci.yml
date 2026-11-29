@@ -92,7 +92,7 @@ jobs:
         run: |
           set -euo pipefail
           for test_module in \
-            test_runtime_storage
+            test_runtime_storage \
             test_integrity_audit \
             test_sensitive_cloud_consent \
             test_dashboard \
