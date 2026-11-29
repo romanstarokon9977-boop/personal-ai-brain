@@ -35,10 +35,10 @@ PROFILES = {
     ),
     "LOCAL": ContextProfile(
         layer="LOCAL",
-        budget_chars=6000,
+        budget_chars=4000,  # tighter prompt budget for 4K-context mobile models
         reserve_pct=0.20,
         tool_result_max=1500,
-        max_history_msgs=12,
+        max_history_msgs=8,
     ),
 }
 
