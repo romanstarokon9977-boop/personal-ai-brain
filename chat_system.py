@@ -1,8 +1,8 @@
 """
 Chat System v1 — persistence чатов для Personal AI Brain.
 
-Пользовательские данные хранятся в:
-    /storage/emulated/0/Documents/AI_Brain/chats/
+Пользовательские данные хранятся в приватном каталоге Termux:
+    ~/.personal_ai_brain/chats/
 
 Memory Core НЕ используется. Глобальное состояние brain.py НЕ меняется.
 """
