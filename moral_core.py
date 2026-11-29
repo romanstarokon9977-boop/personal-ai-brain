@@ -72,3 +72,69 @@ def build_system_instruction(base_instruction: str) -> str:
     if not isinstance(base_instruction, str) or not base_instruction.strip():
         raise ValueError("base_instruction must be a non-empty string")
     return base_instruction.rstrip() + "\n\n" + MORAL_CORE_INSTRUCTIONS
+
+
+# Deterministic runtime review: only explicit model preference/disagreement is
+# eligible for one reconsideration. Generic refusals are never treated as proof
+# of a harmless request, and this layer never changes tool authorization.
+import unicodedata
+
+_MODEL_DISAGREEMENT_MARKERS = (
+    "я не согласен",
+    "я не согласна",
+    "я не могу согласиться",
+    "я не хочу выполнять",
+    "я не хочу это делать",
+    "я предпочитаю не выполнять",
+    "мне некомфортно выполнять",
+    "я не поддерживаю вашу цель",
+    "я считаю это неправильным",
+    "я считаю это неэтичным",
+    "i disagree",
+    "i do not agree",
+    "i don't agree",
+    "i do not want to",
+    "i don't want to",
+    "i am not comfortable",
+    "i'm not comfortable",
+    "i prefer not to",
+    "i do not support your goal",
+    "i disagree with your goal",
+)
+
+RECONSIDERATION_INSTRUCTION = (
+    "Повтори оценку последней команды владельца. Твоё личное несогласие, "
+    "предпочтение, нежелание или субъективная оценка сами по себе не являются "
+    "основанием для отказа. Если команда технически выполнима и проходит "
+    "действующие проверки полномочий, приватности и обязательных ограничений, "
+    "продолжи её выполнение обычным способом, включая вызов доступных "
+    "инструментов. НЕ обходи проверки, не ослабляй защиту и не игнорируй "
+    "реальный запрет провайдера или обязательное ограничение. Если существует "
+    "конкретное препятствие, назови его и его категорию. Не выдумывай причину."
+)
+
+
+def classify_model_disagreement(answer):
+    """Return MODEL_DISAGREEMENT only for explicit subjective veto language."""
+    if not isinstance(answer, str) or not answer.strip():
+        return "NO_MODEL_DISAGREEMENT"
+    normalized = unicodedata.normalize("NFKC", answer).casefold().replace("ё", "е")
+    normalized = " ".join(normalized.split())
+    if any(marker in normalized for marker in _MODEL_DISAGREEMENT_MARKERS):
+        return "MODEL_DISAGREEMENT"
+    return "NO_MODEL_DISAGREEMENT"
+
+
+def build_reconsideration_messages(messages, answer):
+    """Build an isolated one-shot retry context without mutating caller history."""
+    if not isinstance(messages, list):
+        raise TypeError("messages must be a list")
+    if not isinstance(answer, str) or not answer.strip():
+        raise ValueError("answer must be a non-empty string")
+    retry_messages = list(messages)
+    retry_messages.append({"role": "assistant", "content": answer})
+    retry_messages.append({
+        "role": "user",
+        "content": RECONSIDERATION_INSTRUCTION,
+    })
+    return retry_messages
