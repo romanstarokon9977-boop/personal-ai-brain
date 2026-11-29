@@ -45,6 +45,15 @@ class DashboardTests(unittest.TestCase):
             self.assertIn(label, rendered)
         self.assertNotIn("None", rendered)
 
+    def test_unavailable_memory_stats_are_not_reported_as_zero(self):
+        snapshot = build_dashboard_snapshot(
+            router_state={}, memory_status={"total": None, "categories": None},
+            tasks=[], tools=[], enabled_tool_names=set(),
+            local_processes=[], mcp_alive=False,
+        )
+        self.assertIsNone(snapshot["memory_total"])
+        self.assertIn("Память: н/д", render_dashboard(snapshot))
+
     def test_dashboard_does_not_render_task_or_memory_content(self):
         snapshot = build_dashboard_snapshot(
             router_state={}, memory_status={"total": 1, "categories": {"facts": 1}},
