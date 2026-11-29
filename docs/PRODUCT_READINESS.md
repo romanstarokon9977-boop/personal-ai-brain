@@ -103,3 +103,19 @@ The product may be called release-ready only when:
 - Keep changes narrow, evidence-based and test-backed.
 - Never merge the PR without Roman's separate instruction.
 - Report verified facts, blockers and unverified assumptions separately.
+
+
+## Mobile browser dashboard candidate
+
+The optional browser panel binds only to 127.0.0.1. The HTML root contains no
+private data; the JSON endpoint requires a random session bearer token in the
+Authorization header. The token is placed in the URL fragment (not sent in the
+HTTP request), removed from the address bar after load, and never written to
+server logs. Host, loopback client address, Origin and Fetch Metadata are
+checked. API snapshots are re-sanitized before an allowlisted aggregate payload
+is serialized. CSP uses a per-response script nonce; no CORS, external assets or
+write methods are enabled.
+
+This remains a device-acceptance candidate, not a release-accepted feature.
+POCO F6 browser/Termux loopback behavior, Android lifecycle and touch layout
+must be tested manually before release.
