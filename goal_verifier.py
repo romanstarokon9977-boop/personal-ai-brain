@@ -145,9 +145,12 @@ def verify_goal_result(
         output = tool_result.get("result")
         if not isinstance(output, dict):
             return _result("FAIL", tool_name, ["SELF_IMPROVEMENT_REPORT_RESULT_INVALID"])
-        if output.get("schema_version") != 1:
+        if type(output.get("schema_version")) is not int or output.get("schema_version") != 1:
             return _result("FAIL", tool_name, ["SELF_IMPROVEMENT_REPORT_SCHEMA_INVALID"])
-        if output.get("status") not in {"HEALTHY", "WARNING", "DEGRADED", "UNKNOWN"}:
+        status = output.get("status")
+        if not isinstance(status, str) or status not in {
+            "HEALTHY", "WARNING", "DEGRADED", "UNKNOWN"
+        }:
             return _result("FAIL", tool_name, ["SELF_IMPROVEMENT_REPORT_STATUS_INVALID"])
         if output.get("mutations_performed") is not False:
             return _result("FAIL", tool_name, ["SELF_IMPROVEMENT_REPORT_NOT_READ_ONLY"])
@@ -157,7 +160,7 @@ def verify_goal_result(
         allowed_check_states = {"OK", "WARNING", "ERROR", "UNKNOWN"}
         if any(
             not isinstance(key, str) or not key.strip()
-            or value not in allowed_check_states
+            or not isinstance(value, str) or value not in allowed_check_states
             for key, value in checks.items()
         ):
             return _result("FAIL", tool_name, ["SELF_IMPROVEMENT_REPORT_CHECK_STATE_INVALID"])
@@ -169,6 +172,7 @@ def verify_goal_result(
                 return _result("FAIL", tool_name, ["SELF_IMPROVEMENT_REPORT_FINDING_INVALID"])
             if (
                 not isinstance(finding.get("code"), str) or not finding["code"].strip()
+                or not isinstance(finding.get("severity"), str)
                 or finding.get("severity") not in allowed_check_states
                 or not isinstance(finding.get("evidence"), str)
             ):
