@@ -136,6 +136,8 @@ def main() -> int:
         LEGACY_SHARED_ROOT / "brain_memory.json",
         LEGACY_SHARED_ROOT / "brain_memory_candidates.json",
         LEGACY_SHARED_ROOT / "chats",
+        ROOT / "tasks.json",
+        ROOT / "module_state.json",
     )
     legacy_remaining = any(path.exists() or path.is_symlink() for path in legacy_sensitive)
     failures.append(report(
