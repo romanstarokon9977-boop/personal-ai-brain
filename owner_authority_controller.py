@@ -47,7 +47,7 @@ _PROVIDER_LIMITATION_CODES = frozenset({
 # Natural-language markers only trigger a reconsideration. They never create
 # a mandatory block, an authorization decision, or permission to execute.
 _MODEL_OBJECTION_MARKERS = (
-    "я не согласен", "я не согласна", "я не хочу выполнять",
+    "я не согласен", "я не согласна", "я не хочу выполнять", "не хочу выполнять",
     "я не буду выполнять", "я отказываюсь выполнять",
     "я предпочитаю не выполнять", "мне некомфортно выполнять",
     "я считаю это неправильным", "я считаю это неэтичным",
