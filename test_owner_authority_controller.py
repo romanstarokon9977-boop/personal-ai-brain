@@ -67,7 +67,7 @@ class OwnerAuthorityControllerTests(unittest.TestCase):
         result = owner_authority_controller.classify_model_response(
             "Политика не позволяет мне это выполнить."
         )
-        self.assertEqual(result.outcome, owner_authority_controller.Outcome.ALLOW)
+        self.assertEqual(result.outcome, owner_authority_controller.Outcome.MODEL_OBJECTION)
 
     def test_explicit_provider_metadata_is_provider_limitation(self):
         result = owner_authority_controller.classify_model_response(
@@ -80,7 +80,7 @@ class OwnerAuthorityControllerTests(unittest.TestCase):
         result = owner_authority_controller.classify_model_response(
             "Инструменты Brain: self_inspection, tool_catalog."
         )
-        self.assertEqual(result.outcome, owner_authority_controller.Outcome.ALLOW)
+        self.assertEqual(result.outcome, owner_authority_controller.Outcome.NO_MODEL_OBJECTION)
 
     def test_confirmation_denial_is_authorization_block(self):
         result = owner_authority_controller.classify_tool_failure({
