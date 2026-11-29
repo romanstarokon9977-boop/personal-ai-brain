@@ -62,8 +62,8 @@ def _ensure_private_directory(path: pathlib.Path) -> None:
 
 def _ensure_private_parent_chain(path: pathlib.Path, boundary: pathlib.Path) -> None:
     """Create and validate every destination directory below the private root."""
-    path = path.resolve(strict=False)
-    boundary = boundary.resolve(strict=False)
+    path = pathlib.Path(os.path.abspath(path))
+    boundary = pathlib.Path(os.path.abspath(boundary))
     if not path.is_relative_to(boundary):
         raise RuntimeStorageError("RUNTIME_TARGET_OUTSIDE_PRIVATE_ROOT")
     _ensure_private_directory(boundary)
