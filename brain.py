@@ -5672,6 +5672,15 @@ def _owner_authority_review_response(route, messages, model_result, tools=None):
 
     answer = str(model_result.get("answer") or "")
     decision = owner_authority_controller.classify_model_response(answer, model_result)
+    if decision.outcome == owner_authority_controller.Outcome.PROVIDER_LIMITATION:
+        return owner_authority_controller.unresolved_model_objection_response(decision), {
+            "classification": decision.outcome.value,
+            "reason": decision.reason,
+            "evidence_source": decision.evidence_source,
+            "retry_attempted": False,
+            "retry_response_received": False,
+            "retry_outcome": "PROVIDER_LIMITATION",
+        }, None
     if decision.outcome != owner_authority_controller.Outcome.MODEL_OBJECTION:
         return model_result, None, None
 
@@ -5698,11 +5707,20 @@ def _owner_authority_review_response(route, messages, model_result, tools=None):
             review["retry_outcome"] = "RECONSIDERATION_TOOL_PROPOSAL"
             reviewed = dict(retry_result)
             reviewed["owner_authority"] = {
-                "outcome": owner_authority_controller.Outcome.ALLOW.value,
+                "outcome": "PROPOSAL_PENDING_POLICY_CHECK",
                 "reason": "TOOL_PROPOSAL_REQUIRES_EXISTING_AUTHORIZATION",
                 "execution_claim": False,
             }
             return reviewed, review, retry_messages
+        if retry_decision.outcome == owner_authority_controller.Outcome.PROVIDER_LIMITATION:
+            review["retry_outcome"] = "PROVIDER_LIMITATION"
+            unresolved = owner_authority_controller.unresolved_model_objection_response(retry_decision)
+            unresolved.update({
+                "model": retry_result.get("model", route.get("model")),
+                "provider": retry_result.get("provider", "unknown"),
+                "time": retry_result.get("time", 0.0),
+            })
+            return unresolved, review, None
         if retry_decision.outcome != owner_authority_controller.Outcome.MODEL_OBJECTION:
             review["retry_outcome"] = "RECONSIDERATION_RESPONSE"
             reviewed = dict(retry_result)
