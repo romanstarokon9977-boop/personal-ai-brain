@@ -108,6 +108,16 @@ class PrivateRuntimeStorageMigrationTests(unittest.TestCase):
         self.assertTrue(source.is_symlink())
         self.assertFalse((self.runtime / "memory" / source.name).exists())
 
+    def test_hardlinked_shared_source_is_rejected(self):
+        source = self.legacy / "brain_memory.json"
+        source.write_text('{"version":2,"entries":[]}', encoding="utf-8")
+        alias = self.root / "shared_alias.json"
+        os.link(source, alias)
+        with self.assertRaisesRegex(runtime_storage.RuntimeStorageError, "RUNTIME_FILE_HARDLINK_UNSAFE"):
+            self.migrate()
+        self.assertTrue(source.is_file())
+        self.assertTrue(alias.is_file())
+
     def test_chat_symlink_is_rejected(self):
         chats = self.legacy / "chats"
         chats.mkdir()
