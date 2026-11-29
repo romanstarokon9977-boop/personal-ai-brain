@@ -289,9 +289,10 @@ bundle, passphrase, memory_file, task_file, module_file, transaction_root = sys.
 original = restore._write_journal
 
 def terminate_after_first_apply(transaction_dir, journal):
+    result = original(transaction_dir, journal)
     if journal.get("status") == "APPLYING":
         os._exit(73)
-    return original(transaction_dir, journal)
+    return result
 
 restore._write_journal = terminate_after_first_apply
 restore.restore_encrypted_backup_transactionally(
