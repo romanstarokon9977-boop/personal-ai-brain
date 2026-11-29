@@ -8,7 +8,7 @@ from action_audit import record_tool_event
 
 class ActionAuditPrivacyHardeningTests(unittest.TestCase):
     def test_untrusted_metadata_strings_are_not_persisted(self):
-        with tempfile.TemporaryDirectory(prefix="brain_audit_privacy_") as root:
+        with tempfile.TemporaryDirectory(prefix="brain_audit_privacy_", dir=os.path.expanduser("~")) as root:
             path = os.path.join(root, "audit", "actions.jsonl")
             result = record_tool_event(
                 "roman_private_address",
