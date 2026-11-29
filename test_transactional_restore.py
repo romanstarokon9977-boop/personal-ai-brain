@@ -1,5 +1,7 @@
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -274,6 +276,53 @@ class TransactionalRestoreTests(unittest.TestCase):
         with open(self.modules, "rb") as handle:
             self.assertEqual(handle.read(), changed[self.modules])
 
+
+
+    def test_subprocess_termination_recovers_interrupted_restore(self):
+        changed = self._write_live_changes()
+        child = r"""
+import os
+import sys
+import memory.transactional_restore as restore
+
+bundle, passphrase, memory_file, task_file, module_file, transaction_root = sys.argv[1:]
+original = restore._write_journal
+
+def terminate_after_first_apply(transaction_dir, journal):
+    if journal.get("status") == "APPLYING":
+        os._exit(73)
+    return original(transaction_dir, journal)
+
+restore._write_journal = terminate_after_first_apply
+restore.restore_encrypted_backup_transactionally(
+    bundle, passphrase, memory_file, task_file, module_file,
+    confirmed=True, transaction_root=transaction_root,
+)
+os._exit(0)
+"""
+        result = subprocess.run(
+            [
+                sys.executable, "-c", child, self.bundle, self.passphrase,
+                self.memory, self.tasks, self.modules, self.transactions,
+            ],
+            cwd=os.path.dirname(os.path.abspath(__file__)),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 73, msg=result.stderr or result.stdout)
+
+        # The child was terminated by the OS-level exit path, so no Python
+        # exception handler or in-process cleanup could perform the rollback.
+        recovery = restore.recover_interrupted_restore_transactions(
+            self.memory, self.tasks, self.modules, transaction_root=self.transactions
+        )
+        self.assertTrue(recovery["ok"])
+        self.assertEqual(recovery["recovered"], 1)
+        for path, raw in changed.items():
+            with open(path, "rb") as handle:
+                self.assertEqual(handle.read(), raw)
+        self.assertEqual(os.listdir(self.transactions), [])
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
