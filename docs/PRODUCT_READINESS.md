@@ -33,7 +33,7 @@ This register separates code that is present and covered by repository tests fro
 
 ### G1 — Reproducible installation and startup
 - `README.md`, `docs/TERMUX_INSTALL.md` and `requirements.txt` document the Termux setup path.
-- PR #118 is merged. The mainline includes `scripts/install_termux.sh`, `scripts/doctor_termux.sh`, `scripts/uninstall_termux.sh` and `scripts/device_acceptance.py`.
+- PR #118 is merged. The mainline includes `scripts/install_termux.sh`, `scripts/doctor_termux.sh`, `scripts/device_acceptance.py` and the safe-removal guide `docs/UNINSTALL.md`.
 - Device acceptance passed on POCO F6 after the private-storage migration in PR #121. A full clean-install, upgrade, restart and recovery drill remains outstanding; rerun acceptance on the current `main` head before release.
 - Verify fresh install, upgrade, restart and recovery without relying on hidden local state.
 - Verify model files and local llama.cpp binary prerequisites with actionable diagnostics.
