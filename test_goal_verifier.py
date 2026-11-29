@@ -11,6 +11,60 @@ class GoalVerifierTests(unittest.TestCase):
         self.addCleanup(self.temp_dir.cleanup)
         self.path = os.path.join(self.temp_dir.name, "result.txt")
 
+    def test_self_improvement_report_read_only_schema_passes(self):
+        report = {
+            "schema_version": 1,
+            "status": "WARNING",
+            "checks": {"git": "OK", "module_manager_state": "UNKNOWN"},
+            "findings": [],
+            "mutations_performed": False,
+        }
+        result = goal_verifier.verify_goal_result(
+            "Inspect Brain self-improvement capabilities",
+            "self_improvement_report", {},
+            {"ok": True, "result": report},
+        )
+        self.assertEqual(result["status"], "PASS")
+        self.assertTrue(result["verified"])
+        self.assertIn("READ_ONLY_FLAG_CONFIRMED", result["reasons"])
+
+    def test_self_improvement_report_rejects_mutation_claim(self):
+        report = {
+            "schema_version": 1, "status": "HEALTHY", "checks": {},
+            "findings": [], "mutations_performed": True,
+        }
+        result = goal_verifier.verify_goal_result(
+            "Inspect Brain", "self_improvement_report", {},
+            {"ok": True, "result": report},
+        )
+        self.assertEqual(result["status"], "FAIL")
+        self.assertIn("SELF_IMPROVEMENT_REPORT_NOT_READ_ONLY", result["reasons"])
+
+    def test_self_improvement_report_rejects_invalid_check_state(self):
+        report = {
+            "schema_version": 1, "status": "WARNING",
+            "checks": {"git": "PASSED"}, "findings": [],
+            "mutations_performed": False,
+        }
+        result = goal_verifier.verify_goal_result(
+            "Inspect Brain", "self_improvement_report", {},
+            {"ok": True, "result": report},
+        )
+        self.assertEqual(result["status"], "FAIL")
+        self.assertIn("SELF_IMPROVEMENT_REPORT_CHECK_STATE_INVALID", result["reasons"])
+
+    def test_self_improvement_report_validates_quality_storage_metadata(self):
+        report = {
+            "schema_version": 1, "status": "HEALTHY", "checks": {},
+            "findings": [], "mutations_performed": False,
+            "quality": {"storage": {"status": "READ_OK", "event_count": 2}},
+        }
+        result = goal_verifier.verify_goal_result(
+            "Inspect Brain", "self_improvement_report", {},
+            {"ok": True, "result": report},
+        )
+        self.assertEqual(result["status"], "PASS")
+
     def test_write_file_exact_persisted_content_passes(self):
         expected = "requested content\n"
         with open(self.path, "w", encoding="utf-8") as stream:
