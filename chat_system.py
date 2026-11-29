@@ -15,7 +15,7 @@ from datetime import datetime
 import project_context
 
 
-CHATS_DIR = "/storage/emulated/0/Documents/AI_Brain/chats"
+CHATS_DIR = os.path.join(os.path.expanduser("~"), ".personal_ai_brain", "chats")
 INDEX_FILE = os.path.join(CHATS_DIR, "index.json")
 INDEX_VERSION = 1
 CHAT_VERSION = 1
