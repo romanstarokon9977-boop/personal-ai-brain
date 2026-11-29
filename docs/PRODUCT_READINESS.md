@@ -1,6 +1,6 @@
 # Personal AI Brain — Product Readiness Register
 
-Baseline audited: `main` at `7f3060cd8b3d910975358790fc5eb14ed2f7f153`  
+Baseline audited: `main` at `d903e6cccfc8717ba6f89963e6252b2ad21b54b6`  
 Audit date: 2026-11-28  
 Target runtime: Android / Termux on POCO F6; CI matrix: Python 3.11 and 3.14.
 
@@ -26,13 +26,13 @@ This register separates code that is present and covered by repository tests fro
 | Native tools | Registry, tool catalog, bounded execution and permission checks | Implemented; `tool_catalog` now has a deterministic schema/policy-metadata postcondition; full permission matrix audit remains |
 | MCP | Local stdio bridge plus disabled declarative server catalog | General external-service runtime incomplete |
 | Self-improvement | Feedback persistence, quality report, improvement proposals and solution candidates | Controlled proposal workflow; no autonomous code deployment |
-| Android/Termux | Platform-specific paths and process management in code | CI cannot prove device compatibility or stability |
+| Mobile dashboard | Read-only CLI dashboard with renderer-level sanitization; merged in PR #117 | Implemented; device CLI smoke test remains |\n| Android/Termux | Platform-specific paths and process management in code | CI cannot prove device compatibility or stability |
 
 ## Critical release gates
 
 ### G1 — Reproducible installation and startup
 - **Documentation and dependency manifest added in the current candidate:** `README.md`, `docs/TERMUX_INSTALL.md` and `requirements.txt` now describe the Termux prerequisites, setup and launch path.
-- Clean installation, upgrade, restart and recovery still require a device acceptance run on POCO F6.
+- A mainline installer, diagnostics script, safe-removal guide and on-device acceptance script are proposed in PR #118; its Termux-specific CI checks passed, while the general Python CI run is still in progress. These changes are not merged.\n- Clean installation, upgrade, restart and recovery still require a device acceptance run on POCO F6.
 - Verify fresh install, upgrade, restart and recovery without relying on hidden local state.
 - Verify model files and local llama.cpp binary prerequisites with actionable diagnostics.
 - Confirm startup does not silently start unwanted services or overwrite user data.
@@ -82,7 +82,7 @@ At the audited main commit:
 - CI compiles the enumerated project/test modules, runs isolated unittest modules and runs `python -m unittest discover -v`.
 - CI tests Python 3.11 and 3.14 with a dummy OpenRouter key; it does not validate real API credentials, network availability, local GGUF files or Android process behavior.
 
-A green CI run is necessary, not sufficient, for release.
+A green CI run is necessary, not sufficient, for release.\n\nThe privacy-safe CLI dashboard PR #117 was merged into main at `d903e6cccfc8717ba6f89963e6252b2ad21b54b6`. Its pull-request CI run #1272 completed successfully. This confirms repository tests for that PR, not device acceptance.
 
 PR #86 follow-up head `85f071f6c33b59f7c14e2c0cd859c8553d5af2c6` passed GitHub Actions run #832 (pull_request) on Python 3.11 and 3.14. Both jobs passed compilation, isolated unittest modules, targeted empty-response/cooldown checks T1–T8 and full unittest discovery. Regression coverage includes deterministic Goal Verifier checks for the read-only `tool_catalog` output (schema, risk/source/authorization values, confirmation flag, sorted unique names and self-entry), fail-closed handling of malformed policy values, a live Tool Bridge call whose final answer is preserved only after PASS, and structured result-size logging without logging result contents. This is repository CI evidence only, not device validation.
 
