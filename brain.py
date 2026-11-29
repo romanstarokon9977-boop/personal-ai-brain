@@ -70,7 +70,7 @@ from input_collector import _collect_multiline_input, _collect_burst_input
 
 from collections import defaultdict
 from memory.memory_core import load_memory, add_memory, show_memory, show_all_memory, find_memory, status_memory, clear_memory, get_relevant_memory, update_memory_entry, _load_raw, delete_memory, _normalize_words, _score_entry, load_entries_for_fact_extraction, MEMORY_FILE
-from memory.fact_extractor import (process_extraction_flow, load_candidates, save_candidate, approve_candidate, clear_candidates, detect_fact_candidate, CandidateQueueError, resolve_candidate_id)
+from memory.fact_extractor import (process_extraction_flow, load_candidates, save_candidate, approve_candidate, clear_candidates, detect_fact_candidate, is_explicit_memory_request, CandidateQueueError, resolve_candidate_id)
 from memory.read_only_audit import audit_memory, inspect_memory_entry
 import mcp_bridge
 import tool_registry
@@ -3080,15 +3080,47 @@ def handle_run_command(question):
 def handle_remember_command(question):
     candidate = detect_fact_candidate(question)
     if not candidate:
-        print("⚠️ После «запомни» нужно указать, что сохранить.")
+        print("⚠️ Не удалось выделить содержимое для сохранения. Память не изменена.")
         return
+
     result = add_memory(
         text=candidate["text"],
         category=candidate.get("category"),
         source=candidate.get("source", "user_explicit"),
         confidence=candidate.get("confidence", 1.0),
     )
-    print(f"🧠 Память: {result}")
+    if not isinstance(result, str) or result.startswith(("MEMORY_READ_FAILED", "MEMORY_WRITE_FAILED", "Пустой текст")):
+        print(f"⚠️ Сохранение не подтверждено: {result}")
+        return
+
+    # Deterministic read-after-write: a success-shaped return string is not
+    # sufficient evidence. Re-open the canonical Memory Core store and compare
+    # the complete normalized payload.
+    try:
+        snapshot = _load_raw()
+        if not isinstance(snapshot, dict) or not isinstance(snapshot.get("entries"), list):
+            raise ValueError("MEMORY_READ_FAILED")
+        normalize = lambda value: " ".join(str(value).casefold().replace("ё", "е").split())
+        expected = normalize(candidate["text"])
+        matches = [
+            entry for entry in snapshot["entries"]
+            if isinstance(entry, dict) and normalize(entry.get("text", "")) == expected
+        ]
+        if len(matches) != 1:
+            print(f"⚠️ Сохранение не подтверждено: read-back нашёл {len(matches)} точных записей.")
+            return
+        saved = matches[0]
+        if saved.get("source") != candidate.get("source", "user_explicit"):
+            print("⚠️ Запись найдена, но источник не совпал. Результат не подтверждён.")
+            return
+    except Exception as error:
+        print(f"⚠️ Не удалось перечитать память после записи: {type(error).__name__}: {error}")
+        return
+
+    print(
+        f"🧠 Память подтверждена: [{saved.get('category', 'unknown')}] "
+        f"id={str(saved.get('id', ''))[:8]} · read-back OK"
+    )
 
 
 def handle_models_command(messages):
@@ -3941,7 +3973,7 @@ def main():
         # АВТОМАТИЧЕСКОЕ ЗАПОМИНАНИЕ
         # ----------------------------------------------------
 
-        if command == "запомни" or command.startswith("запомни") or command == "сохрани" or command.startswith("сохрани"):
+        if is_explicit_memory_request(question):
             handle_remember_command(question)
             continue
 
