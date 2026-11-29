@@ -58,21 +58,34 @@ def _get_significant_words(text: str) -> set:
     return {w for w in words if len(w) >= 2 and w not in stop}
 
 
+def is_explicit_memory_request(user_text: str) -> bool:
+    """Recognize direct save commands, including a Brain/Брейн salutation."""
+    if not isinstance(user_text, str):
+        return False
+    return re.match(
+        r"^(?:(?:brain|брейн)\\s*[,!:—-]\\s*)?"
+        r"(?:запомни|сохрани(?:\\s+в\\s+память)?|зафиксируй)\\b"
+        r"(?:\\s*[:,—-]\\s*|\\s+)",
+        user_text.strip(),
+        re.IGNORECASE,
+    ) is not None
+
+
 def detect_fact_candidate(user_text: str) -> Optional[Dict[str, Any]]:
     """
     Ворота 1 и 2: Детекция кандидата и классификация источника.
-    Гарантированно возвращает словарь со всеми 4 полями или None.
+    Явная команда сохраняет весь переданный блок, включая многострочный текст.
     """
     if not user_text or len(user_text.strip()) < 8:
         return None
 
     stripped = user_text.strip()
     lowered = stripped.lower()
+    explicit_request = is_explicit_memory_request(stripped)
 
     # Быстрый отсев шума (команды, приветствия)
-    if any(nw in lowered for nw in NOISE_WORDS):
-        if not re.match(r"^(?:запомни|сохрани(?: в память)?|зафиксируй)[:,\s]+", lowered):
-            return None
+    if any(nw in lowered for nw in NOISE_WORDS) and not explicit_request:
+        return None
 
     fact_text = ""
     source = "user_stated"
@@ -80,9 +93,36 @@ def detect_fact_candidate(user_text: str) -> Optional[Dict[str, Any]]:
     category = "general"
 
     # 1. Явные директивы пользователя (EXPLICIT) -> confidence 1.0
-    explicit_match = re.match(r"^(?:запомни|сохрани(?: в память)?|зафиксируй)[:,\s]+(.+)$", stripped, re.IGNORECASE)
+    explicit_match = re.match(
+        r"^(?:(?:brain|брейн)\\s*[,!:—-]\\s*)?"
+        r"(?:запомни|сохрани(?:\\s+в\\s+память)?|зафиксируй)\\b"
+        r"(?:\\s*[:,—-]\\s*|\\s+)([\\s\\S]+)$",
+        stripped,
+        re.IGNORECASE,
+    )
     if explicit_match:
         raw = explicit_match.group(1).strip()
+        if "\\n" in raw:
+            fact_text = raw
+            lowered_raw = raw.lower()
+            if any(word in lowered_raw for word in ("архитектур", "модуль", "слой", "адаптер", "компонент")):
+                category = "arch_rules"
+            elif any(word in lowered_raw for word in ("разработка", "тест", "код", "git", "termux")):
+                category = "dev_rules"
+            else:
+                category = "brain_info"
+        else:
+            # Преобразуем глаголы 1-го лица к 3-му лицу
+            raw = re.sub(r"^(?:что\\s+)?я\\s+пишу\\b", "Пользователь пишет", raw, flags=re.IGNORECASE)
+            raw = re.sub(r"^(?:что\\s+)?я\\s+использую\\b", "Пользователь использует", raw, flags=re.IGNORECASE)
+            raw = re.sub(r"^(?:что\\s+)?я\\s+предпочитаю\\b", "Пользователь предпочитает", raw, flags=re.IGNORECASE)
+            raw = re.sub(r"^(?:что\\s+)?я\\s+работаю\\b", "Пользователь работает", raw, flags=re.IGNORECASE)
+            raw = re.sub(r"^(?:что\\s+)?я\\s+", "Пользователь ", raw, flags=re.IGNORECASE)
+            raw = re.sub(r"^(?:что\\s+)?у\\s+меня\\s+", "У пользователя ", raw, flags=re.IGNORECASE)
+            fact_text = raw
+            category = _detect_category(fact_text)
+        source = "user_explicit"
+        confidence = 1.0
         # Преобразуем глаголы 1-го лица к 3-му лицу
         raw = re.sub(r"^(?:что\s+)?я\s+пишу\b", "Пользователь пишет", raw, flags=re.IGNORECASE)
         raw = re.sub(r"^(?:что\s+)?я\s+использую\b", "Пользователь использует", raw, flags=re.IGNORECASE)
@@ -132,10 +172,12 @@ def detect_fact_candidate(user_text: str) -> Optional[Dict[str, Any]]:
     if not fact_text:
         return None
 
-    # Нормализуем регистр и точку в конце
-    fact_text = fact_text[0].upper() + fact_text[1:]
-    if not fact_text.endswith("."):
-        fact_text += "."
+    # Keep explicitly supplied multi-line knowledge intact; only normalize
+    # short single-line facts for legacy compatibility.
+    if "\\n" not in fact_text:
+        fact_text = fact_text[0].upper() + fact_text[1:]
+        if not fact_text.endswith("."):
+            fact_text += "."
 
     return {
         "text": fact_text,
