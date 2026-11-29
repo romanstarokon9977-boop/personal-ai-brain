@@ -231,6 +231,9 @@ def migrate_legacy_runtime_data(
         "shared_legacy_remaining": any(
             (legacy / name).exists()
             for name in ("brain_memory.json", "brain_memory_candidates.json", "chats")
+        ) or any(
+            (project / name).exists() or (project / name).is_symlink()
+            for name in ("tasks.json", "module_state.json")
         ),
     }
 
@@ -240,7 +243,10 @@ def ensure_private_runtime_storage(
 ) -> dict:
     """Prepare private directories and migrate known legacy data on Termux startup."""
     try:
-        return migrate_legacy_runtime_data(project_root=project_root)
+        result = migrate_legacy_runtime_data(project_root=project_root)
+        if result.get("shared_legacy_remaining"):
+            raise RuntimeStorageError("RUNTIME_LEGACY_DATA_REMAINS")
+        return result
     except RuntimeStorageError:
         raise
     except Exception as exc:
