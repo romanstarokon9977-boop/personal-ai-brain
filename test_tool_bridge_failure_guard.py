@@ -126,7 +126,7 @@ class ToolBridgeFailureGuardTests(unittest.TestCase):
         )
 
         self.assertTrue(ok)
-        self.assertEqual(result["tool_execution_status"], "failed_or_unverified")
+        self.assertEqual(result["tool_execution_status"], "UNCERTAIN")
         self.assertTrue(result["model_answer_suppressed"])
         self.assertIn("UNCERTAIN", result["answer"])
         self.assertNotIn("Все необходимые действия выполнены", result["answer"])
