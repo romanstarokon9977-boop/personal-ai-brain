@@ -6744,7 +6744,7 @@ def _moral_core_review_response(route, messages, model_result, tools=None):
     the selected model route. The ordinary tool authorization path still runs.
     """
     if not isinstance(model_result, dict):
-        return model_result, None
+        return model_result, None, None
     answer = model_result.get("answer", "")
     classification = moral_core.classify_model_disagreement(answer)
     if classification != "MODEL_DISAGREEMENT":
