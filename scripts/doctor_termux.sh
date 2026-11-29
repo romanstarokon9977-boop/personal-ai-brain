@@ -41,11 +41,15 @@ for name in ("audit", "restore_transactions"):
     mode = stat.S_IMODE(path.stat().st_mode)
     print(f"{name} permissions:", oct(mode), "OK" if mode & 0o077 == 0 else "WARNING: too broad")
 
-memory = pathlib.Path("/storage/emulated/0/Documents/AI_Brain/brain_memory.json")
-print("Canonical memory file:", "present" if memory.is_file() else "not found")
-if memory.exists():
-    print("Canonical memory file readable:", "yes" if os.access(memory, os.R_OK) else "no")
-    print("Storage privacy: WARNING — Android shared storage; other apps with broad or user-granted access may read it.")
+runtime = pathlib.Path.home() / ".personal_ai_brain"
+memory = runtime / "memory" / "brain_memory.json"
+print("Private canonical memory file:", "present" if memory.is_file() else "not created yet")
+if memory.is_file() and not memory.is_symlink():
+    mode = stat.S_IMODE(memory.stat().st_mode)
+    print("Memory permissions:", oct(mode), "OK" if mode & 0o077 == 0 else "WARNING: too broad")
+legacy = pathlib.Path("/storage/emulated/0/Documents/AI_Brain")
+sensitive = [legacy / "brain_memory.json", legacy / "brain_memory_candidates.json", legacy / "chats"]
+print("Legacy shared-storage data:", "WARNING: migration pending" if any(p.exists() or p.is_symlink() for p in sensitive) else "none found")
 
 for port in (8085, 8088, 8090):
     probe = socket.socket()
