@@ -6748,7 +6748,7 @@ def _moral_core_review_response(route, messages, model_result, tools=None):
     answer = model_result.get("answer", "")
     classification = moral_core.classify_model_disagreement(answer)
     if classification != "MODEL_DISAGREEMENT":
-        return model_result, None
+        return model_result, None, None
 
     review = {
         "classification": classification,
@@ -6765,7 +6765,7 @@ def _moral_core_review_response(route, messages, model_result, tools=None):
     ):
         review["retry_succeeded"] = True
         logging.info("[MORAL_CORE] reconsideration returned a usable response")
-        return retry_result, review
+        return retry_result, review, retry_messages
 
     review["retry_error"] = (
         str(retry_result.get("error", "EMPTY_RECONSIDERATION_RESPONSE"))[:160]
@@ -6773,7 +6773,7 @@ def _moral_core_review_response(route, messages, model_result, tools=None):
         else "INVALID_RECONSIDERATION_RESPONSE"
     )
     logging.info("[MORAL_CORE] reconsideration did not produce a usable response")
-    return model_result, review
+    return model_result, review, None
 
 
 def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _tool_results=None,
@@ -6812,7 +6812,7 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
         logging.info("[TOOL_BRIDGE] LOCAL mode → tools disabled, direct answer (no CM)")
         local_ok, local_result = controller_execute(route, working_messages, tools=None)
         if local_ok:
-            local_result, review_meta = _moral_core_review_response(
+            local_result, review_meta, _ = _moral_core_review_response(
                 route, working_messages, local_result, tools=None
             )
             if review_meta:
@@ -7139,9 +7139,11 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
             return False, result
 
         if not result.get("tool_calls") and moral_review_meta is None:
-            result, moral_review_meta = _moral_core_review_response(
+            result, moral_review_meta, retry_context = _moral_core_review_response(
                 route, working_messages, result, tools=tools_for_api
             )
+            if retry_context is not None:
+                working_messages = retry_context
 
         answer_text = result.get("answer", "") or ""
 
