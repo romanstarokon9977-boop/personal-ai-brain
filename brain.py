@@ -2128,17 +2128,24 @@ def handle_dashboard_command():
         memory_state = status_memory()
         tasks = task_manager.list_tasks()
         tools = REGISTRY.all_tools()
-        enabled_names = {
-            tool.name for tool in tools
-            if isinstance(getattr(tool, "name", None), str)
-            and module_manager.is_enabled(tool.name)
-        }
-        local_names = [
-            name for name, process in LOCAL_SERVER_PROCESSES.items()
-            if isinstance(name, str) and process is not None and process.poll() is None
-        ]
+        enabled_names = set()
+        for tool in tools:
+            try:
+                name = getattr(tool, "name", None)
+                if isinstance(name, str) and module_manager.is_enabled(name):
+                    enabled_names.add(name)
+            except Exception:
+                continue
+        local_names = []
+        for name, process in LOCAL_SERVER_PROCESSES.items():
+            try:
+                if isinstance(name, str) and process is not None and process.poll() is None:
+                    local_names.append(name)
+            except Exception:
+                continue
         try:
-            candidate_count = len(load_candidates())
+            candidates = load_candidates()
+            candidate_count = len(candidates) if isinstance(candidates, (list, tuple)) else None
         except CandidateQueueError:
             candidate_count = None
         snapshot = brain_dashboard.build_dashboard_snapshot(
