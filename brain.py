@@ -5752,7 +5752,7 @@ def controller_execute(route, messages, tools=None):
     # Context Manager: подготовка контекста перед отправкой модели
     try:
         prepared_messages, cm_diag = context_manager.prepare_context(messages, layer)
-        _ui_pct = min(round(cm_diag['input_size'] / cm_diag['budget'] * 100, 1), 100)
+        _ui_pct = min(max(round(float(cm_diag.get("used_pct", 0)), 1), 0), 100)
         print(f"📊 Контекст: {int(round(_ui_pct))}%")
         # Ф3 (BUG#11): телеметрия CM в brain.log ВСЕГДА — механизм log_decision
         # (time.strftime, append utf-8, молча пропускает при ошибке записи).
