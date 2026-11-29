@@ -56,6 +56,7 @@ jobs:
           python -m py_compile \
             integrity_audit.py test_integrity_audit.py module_contract.py test_module_contract.py \
             privacy_policy.py test_privacy_policy.py test_cpa_privacy.py test_sensitive_cloud_consent.py \
+            providers/__init__.py providers/base.py providers/registry.py test_provider_adapters.py test_provider_switching.py \
             action_audit.py test_action_audit.py test_memory_action_audit.py test_task_action_audit.py test_action_audit_privacy_hardening.py \
             memory/encrypted_backup.py test_encrypted_backup.py test_encrypted_backup_command.py test_encrypted_backup_staging_race.py \
             memory/transactional_restore.py test_transactional_restore.py \
@@ -93,6 +94,8 @@ jobs:
           for test_module in \
             test_integrity_audit \
             test_sensitive_cloud_consent \
+            test_provider_adapters \
+            test_provider_switching \
             test_mode_manager \
             test_operating_mode_dispatch \
             test_module_contract \
