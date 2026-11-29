@@ -19,7 +19,7 @@ import uuid
 from datetime import datetime
 from typing import Optional, Dict, List, Tuple, Any
 
-CANDIDATES_PATH = "/storage/emulated/0/Documents/AI_Brain/brain_memory_candidates.json"
+CANDIDATES_PATH = os.path.join(os.path.expanduser("~"), ".personal_ai_brain", "memory", "brain_memory_candidates.json")
 
 NOISE_WORDS = {
     "error", "traceback", "exception", "failed", "syntaxerror",
