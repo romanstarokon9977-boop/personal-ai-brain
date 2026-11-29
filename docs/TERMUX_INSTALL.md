@@ -191,8 +191,9 @@ bash scripts/install_termux.sh --with-crypto
 ```
 
 The installer installs Termux packages and the required Python dependencies,
-creates private runtime directories with restrictive permissions, rejects
-symlinked runtime paths, and compiles the current project entry points. It does
+installs the locked MCP filesystem server from its npm lockfile, creates
+private runtime directories with restrictive permissions, rejects symlinked
+runtime paths, and compiles the current project entry points. It does
 not pull Git changes, overwrite configuration, create or modify memory files,
 download local models, or display API-key values.
 
