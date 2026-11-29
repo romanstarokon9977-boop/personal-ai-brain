@@ -9,11 +9,13 @@ or unsupported caution must not independently veto an otherwise permitted task.
 ## Runtime integration
 
 - `moral_core.py` provides the persistent moral-core instruction.
-- `brain.py` appends it to the base system instruction for the active conversation.
+- `brain.py` injects it at the final `controller_execute()` dispatch boundary, so
+  independent chat, analysis, planner and execution prompts receive the same code.
 - `moral_core.classify_model_disagreement()` deterministically detects explicit
   subjective veto language (for example, personal disagreement or unwillingness).
 - `brain.py` performs one bounded reconsideration on the same selected model
-  route when that specific condition is detected. The retry may still use the
+  route in the chat/tool loop and in direct planner/analysis calls when that
+  specific condition is detected. The retry may still use the
   existing tool definitions, but every requested tool passes through the normal
   AUTO / CONFIRM / BLOCK policy and all existing validators.
 - The retry outcome is attached as response metadata. If the same subjective
@@ -60,7 +62,8 @@ fallback, model locks, local services, memory storage or privacy boundaries.
 
 Tests cover the moral-core instruction, deterministic disagreement markers,
 non-mutation of conversation history, one-shot same-route reconsideration for
-API and LOCAL paths, tool-call continuation under existing authorization,
+API and LOCAL paths, independent planner-prompt injection and reconsideration,
+tool-call continuation under existing authorization,
 preservation of the retry context, persistent-veto reporting and the rule that
 generic refusal wording is not retried. These tests establish the runtime control flow, not universal compliance by every
 provider or model.
