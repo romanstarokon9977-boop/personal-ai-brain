@@ -64,6 +64,8 @@ _MODEL_OBJECTION_MARKERS = (
     "i cannot comply", "i can't comply", "i am unable to help",
     "contact your administrator", "ask your administrator",
     "contact the system administrator",
+    "политика не позволяет", "не могу из-за политики",
+    "policy does not allow", "not allowed by policy", "against policy",
 )
 
 _REVIEW_INSTRUCTION = (
