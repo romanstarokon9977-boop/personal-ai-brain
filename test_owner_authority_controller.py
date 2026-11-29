@@ -88,6 +88,20 @@ class OwnerAuthorityControllerTests(unittest.TestCase):
         })
         self.assertEqual(result.outcome, owner_authority_controller.Outcome.BLOCKED_AUTH)
 
+    def test_nested_mandatory_block_survives_tool_bridge_error_wrapping(self):
+        result = owner_authority_controller.classify_tool_failure({
+            "ok": False,
+            "error": "AUTONOMY_BLOCKED: BLOCKED_MANDATORY:FORBIDDEN_CAPABILITY",
+        })
+        self.assertEqual(result.outcome, owner_authority_controller.Outcome.BLOCKED_MANDATORY)
+
+    def test_nested_technical_limit_survives_tool_bridge_error_wrapping(self):
+        result = owner_authority_controller.classify_tool_failure({
+            "ok": False,
+            "error": "AUTONOMY_BLOCKED: TECHNICAL_LIMITATION:UNKNOWN_TOOL",
+        })
+        self.assertEqual(result.outcome, owner_authority_controller.Outcome.TECHNICAL_LIMITATION)
+
     def test_secret_boundary_is_mandatory_block(self):
         result = owner_authority_controller.classify_tool_failure({
             "ok": False, "error": "SECRET_FILE_DENIED: секретный файл закрыт",
