@@ -197,19 +197,17 @@ def classify_tool_failure(tool_result: Any) -> PolicyDecision:
             Outcome.BLOCKED_AUTH, "USER_DID_NOT_CONFIRM",
             str(result.get("tool") or ""), "user_confirmation",
         )
-    if upper.startswith(("AUTONOMY_BLOCKED", "EXECUTION_TOOL_NOT_ALLOWED")):
-        return PolicyDecision(
-            Outcome.BLOCKED_AUTH, upper,
-            str(result.get("tool") or ""), "authorization_gate",
-        )
-    if upper in {"FORBIDDEN_CAPABILITY", "SECRET_FILE_DENIED", "SENSITIVE_DATA_BLOCKED"} or upper.startswith(
-        ("SECRET_FILE_DENIED", "SENSITIVE_DATA_BLOCKED")
+    if (
+        "BLOCKED_MANDATORY" in error
+        or "FORBIDDEN_CAPABILITY" in error
+        or upper in {"FORBIDDEN_CAPABILITY", "SECRET_FILE_DENIED", "SENSITIVE_DATA_BLOCKED"}
+        or upper.startswith(("SECRET_FILE_DENIED", "SENSITIVE_DATA_BLOCKED"))
     ):
         return PolicyDecision(
-            Outcome.BLOCKED_MANDATORY, upper,
+            Outcome.BLOCKED_MANDATORY, upper or "MANDATORY_BOUNDARY",
             str(result.get("tool") or ""), "mandatory_runtime_boundary",
         )
-    if upper in {
+    if "TECHNICAL_LIMITATION" in error or upper in {
         "UNKNOWN_TOOL", "MCP_SERVER_UNAVAILABLE", "LOCAL_SERVICE_UNAVAILABLE",
         "LOCKED_LOCAL_MODEL_UNAVAILABLE", "LOCAL_MODEL_IN_COOLDOWN",
         "TOOL_BRIDGE_EXCEPTION", "TOOL_EXECUTION_FAILED",
@@ -220,6 +218,11 @@ def classify_tool_failure(tool_result: Any) -> PolicyDecision:
         return PolicyDecision(
             Outcome.TECHNICAL_LIMITATION, upper or "TOOL_EXECUTION_FAILED",
             str(result.get("tool") or ""), "tool_execution",
+        )
+    if upper.startswith(("AUTONOMY_BLOCKED", "EXECUTION_TOOL_NOT_ALLOWED")):
+        return PolicyDecision(
+            Outcome.BLOCKED_AUTH, upper,
+            str(result.get("tool") or ""), "authorization_gate",
         )
     if error:
         return PolicyDecision(
