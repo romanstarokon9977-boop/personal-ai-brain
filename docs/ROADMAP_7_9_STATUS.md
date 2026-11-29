@@ -1,71 +1,80 @@
 # Roadmap audit — sections 7–9
 
-Audit baseline: `main` commit `7f3060cd8b3d910975358790fc5eb14ed2f7f153`  
+Audit baseline: `main` commit `d903e6cccfc8717ba6f89963e6252b2ad21b54b6`  
 Audit date: 2026-11-28  
 Target runtime: POCO F6 / Android / Termux
 
-This is the master checklist. The implementation PRs below are separate and remain unmerged until explicitly approved. A green CI is not device acceptance.
+This register reflects the current mainline implementation, not the original stale feature branches. A merged PR proves integration into GitHub `main`; it does not prove POCO F6 runtime acceptance. A roadmap item is not release-complete until its automated and device evidence exists.
 
 ## 7. Reliability and security
 
-| Item | Work prepared | Current status | Still required |
+| Item | Integrated mainline evidence | Current status | Remaining release work |
 |---|---|---|---|
-| 7.1 Protected backups | PR #91: AES-256-GCM encrypted portable export of memory, tasks and module state; hidden passphrase; verify and decrypt-to-staging commands | Partial | Existing automatic local snapshots remain plaintext; no Android keystore/key recovery; independent off-phone copy must be transferred manually; perform restore drill |
-| 7.2 Integrity control | PR #90: read-only inventory for memory, task store, module state and backup checksums/schema | Partial | Trusted baseline for critical code/config; detect unexpected code/config changes; verify more stores and run device failure tests |
-| 7.3 Confidentiality | PR #92: PUBLIC/INTERNAL/PERSONAL/SECRET/USER_INPUT classification, private-context filtering, credential-pattern scan, external-dispatch block and CPA/MCP error redaction | Partial | Pattern scanning is not exhaustive; extend coverage to all logs, exports and connectors; formal external-transfer consent and repository secret scanning |
-| 7.4 Action journal | PR #89: append-only metadata-only journal for model tool calls, task lifecycle writes and memory-store writes | Foundation | Cover module changes, MCP lifecycle, updates, backup/restore, all CLI actions; add rotation, integrity chaining and export controls |
-| 7.5 Disaster recovery | PR #90: integrity/recovery inspection; PR #91: authenticated decryption into a new staging directory; existing memory/task checkpoint recovery | Partial | Coordinated transactional restore across memory/tasks/module state; rollback after interrupted restore; version compatibility and POCO F6 recovery drill |
+| 7.1 Protected backups | PR #110: AES-256-GCM portable export, password verification, decrypt-to-staging, explicit-confirmation transactional restore and rollback journal; PR #98 hardens backup directory and snapshot race handling | Implementation integrated | Perform wrong-password, tamper, interrupted-restore and full restore drills on POCO F6; existing automatic local snapshots remain a separate plaintext store; transfer an independent encrypted copy off-device |
+| 7.2 Integrity control | PR #90: read-only integrity inventory and backup checksum/schema checks; PR #98: backup symlink and replacement-race protection | Implementation integrated | Record a trusted code/config baseline; exercise malformed, missing, inaccessible and interrupted stores on device; SHA-256 sidecars are not an attacker-proof signature |
+| 7.3 Confidentiality | PR #105: data classification, secret scanning and final external-dispatch guard; PR #115: one-request personal-data consent, ContextVar isolation and secret precedence | Core guardrails integrated | Pattern scanning is not exhaustive; review all logs, exports and future connectors; current user input and ordinary active-chat history may still be sent to a provider the user selects |
+| 7.4 Action journal | PR #89 and #100: metadata-only hash-chained journal, bounded rotation and legacy migration; PR #108: Android HOME-anchored directory access; PR #109: module, MCP and guarded-update lifecycle events | Core journal integrated | Extend coverage to backup/restore and remaining CLI lifecycle events; run hardlink, symlink, tamper, rotation and migration acceptance on POCO F6; journal is tamper-evident for retained history, not hardware-backed |
+| 7.5 Disaster recovery | PR #110: durable restore journal, private rollback copies, atomic per-file replacement and startup recovery before memory/MCP initialization | Transactional restore implementation integrated | Run power-loss/process-kill drills at each transaction phase on device; validate version compatibility and recoverability of all stores |
 
 ## 8. User interface and interaction
 
-| Item | Work prepared | Current status | Still required |
+| Item | Integrated mainline evidence | Current status | Remaining work |
 |---|---|---|---|
-| 8.1 Unified dashboard | PR #95: compact read-only Termux panel for model, memory, tasks, tools, candidates and background processes | First CLI panel | Graphical dashboard, refresh controls and unified approval queue |
-| 8.2 Task management | PR #93: critical/high/normal/low priorities, priority ordering, history and safe legacy defaults; existing interrupt/continue/confirmation flows | Partial | Edit plans and deadlines; consolidated approvals; cancellation semantics and task stop verification |
-| 8.3 Memory visualization | PR #94: single-record provenance card, source/confidence/dates/change metadata; existing candidate review and explicit confirmation | Partial | Searchable lifecycle UI, proposed-change diff/approval screen, archive/expiry controls |
-| 8.4 Operating modes | PR #96: conversation, research, programming, learning and autonomous modes with enforced tool allowlists | Foundation | Persist per-chat profiles; refine task/privacy/cost routing; device tests for every mode and tool class |
-| 8.5 Mobile optimization | PR #95: compact small-screen dashboard; current primary interface remains Termux CLI | Partial | Touch-first graphical UI, accessibility, responsive layout and Poco F6 acceptance |
+| 8.1 Unified dashboard | PR #117: compact read-only Termux dashboard with renderer-level sanitization and aggregate-only output | CLI dashboard integrated | Verify display and commands on POCO F6; graphical refresh/approval queue is not part of the current CLI feature |
+| 8.2 Task management | PR #111: priority levels, priority-first ordering and audited persistence; existing task pause/resume and verification flows | Core task controls integrated | Plan editing, deadlines, consolidated approvals and cancellation/stop verification |
+| 8.3 Memory visualization | PR #112: local read-only single-record provenance cards; existing explicit candidate review and memory lifecycle | Provenance inspection integrated | Searchable lifecycle UI, proposed-change diff/approval view, archive and expiry controls |
+| 8.4 Operating modes | PR #114: session-scoped modes with filtered tool allowlists and final Tool Bridge enforcement | Mode enforcement integrated | Persist per-chat profiles; validate every mode and tool class on device; mode selection does not grant authorization |
+| 8.5 Mobile optimization | PR #117: compact Termux interface designed for narrow screens | CLI optimization integrated | POCO F6 usability/accessibility acceptance; touch-first graphical dashboard is deferred, not a release prerequisite |
 
 ## 9. Future direction
 
-| Item | Work prepared | Current status | Still required |
+| Item | Integrated mainline evidence | Current status | Remaining work |
 |---|---|---|---|
-| 9.1 Modular ecosystem | PR #97: strict versioned manifest, capability/permission/risk validation, dependency order and cycle detection | Contract foundation | Loader sandbox, signed packages, lifecycle hooks, install/uninstall and compatibility tests |
-| 9.2 Portability | PR #91: encrypted bundle for memory, task history and optional module state; authenticated verify and staging decrypt | Partial | Settings/history completeness, path remapping, migration, second-device import and restore tests |
-| 9.3 Local/cloud intelligence | Existing LOCAL and external routes, local llama.cpp services and local-only private-context boundary | Existing foundation | Explicit task/privacy/cost/latency routing policy; no silent cloud fallback for sensitive tasks; local tool execution remains separately guarded |
-| 9.4 Provider independence | Existing OpenRouter-compatible, Gemini and llama.cpp paths | Partial | Stable provider adapter interface, normalized capabilities/errors, conformance suite and provider-switch tests |
-| 9.5 Standalone product | README, Termux install guide, product-readiness docs, CI and safety tests | Early foundation | Reproducible install/update/uninstall, onboarding, configuration migration, release packaging, support docs and multi-device acceptance |
+| 9.1 Modular ecosystem | PR #113: strict declaration-only versioned module manifest and dependency contract | Contract foundation integrated | Sandboxed loader, signed packages, lifecycle hooks, install/uninstall and compatibility testing |
+| 9.2 Portability | PR #110: encrypted bundle for memory, tasks and optional module state; authenticated verify and staging decrypt | Core data export integrated | Settings/history completeness, path remapping, migration and second-device import/restore |
+| 9.3 Local/cloud intelligence | Existing LOCAL/API/Gemini/llama.cpp routes; PR #105/#115 privacy gates and explicit one-request consent | Guarded routing integrated | Explicit task/privacy/cost/latency policy; local model tool-calling remains disabled, so local chat is not a fully offline agent |
+| 9.4 Provider independence | PR #116: typed adapter registry, normalized error taxonomy and controller-level routing through adapters | Adapter foundation integrated | Expand provider conformance and real-provider failure tests; external service reliability remains outside repository CI |
+| 9.5 Standalone product | README, install guide, privacy/recovery documentation, CI and device acceptance script proposed in PR #118 | Installer candidate under review | Merge only after all PR checks pass; then run clean install, upgrade, restart, backup/restore and acceptance suite on POCO F6 |
 
-## PR implementation map
+## Mainline integration map
 
-- #89 — action journal and task/memory mutation audit
-- #90 — integrity inventory and recovery inspection
-- #91 — authenticated encrypted backup export, verification and staging decryption
-- #92 — data classification and secret-transfer guardrails
-- #93 — task priority controls
-- #94 — memory provenance cards
-- #95 — compact mobile dashboard
-- #96 — explicit operating modes and enforced tool allowlists
-- #97 — versioned module manifest contract
+The following replacement PRs are merged into `main`:
 
-PRs #90 and #98 are merged into main. PRs #89 and #91–#97 remain open review candidates and are not merged functionality. Review and merge in dependency order; after each merge, refresh/rebase the remaining branches and rerun CI.
+- #89 — privacy-preserving action journal
+- #90 — read-only integrity audit
+- #98 — backup-directory and restore-verification hardening
+- #100 — hash-chained bounded action journal
+- #105 — privacy classification and external-dispatch guardrails
+- #108 — Android audit-directory access fix
+- #109 — module/MCP/update lifecycle audit coverage
+- #110 — encrypted backups and transactional recovery
+- #111 — audited task priority controls
+- #112 — local read-only memory provenance cards
+- #113 — strict versioned module contract
+- #114 — enforced session operating modes
+- #115 — one-request cloud consent
+- #116 — provider adapter registry and normalized failures
+- #117 — privacy-safe compact mobile dashboard
 
-## Remaining implementation sequence
+Superseded historical branches must not be merged: #91–#97, #101–#103. PR #104 was closed as an optional browser-dashboard feature outside the current core release scope; the compact CLI dashboard is already integrated in #117. PR #106 was closed as superseded by the clean mainline installer candidate #118.
 
-1. Review and merge the prepared PRs only after all required checks pass.
-2. Perform POCO F6 acceptance: encrypted export, wrong-password/tamper rejection, staging decrypt, memory provenance, task priority, dashboard and all modes.
-3. Implement coordinated transactional recovery with rollback and interrupted-restore recovery.
-4. Extend audit coverage to module/MCP/update/backup/CLI lifecycle events and add bounded rotation/tamper evidence.
-5. Finish policy-based local/cloud routing and provider adapter conformance.
-6. Build the touch-first mobile interface and approval queue.
-7. Complete module sandbox/lifecycle, portable import/migration and release installer/uninstaller.
+## Remaining release sequence
+
+1. Complete PR #118 review and require both the Termux-script workflow and the full Python 3.11/3.14 CI matrix to pass on its final head.
+2. Merge only after explicit user authorization.
+3. Pull the approved `main` commit on POCO F6 and run installer/diagnostics without touching the canonical memory or existing backups.
+4. Run the full on-device acceptance suite and the targeted privacy, audit, backup, restore, task, mode and provider checks.
+5. Perform backup/tamper/wrong-password/interrupted-restore drills using test data and verify rollback before testing any real data.
+6. Review every warning, especially Android shared-storage exposure of the canonical memory file and the unavailable embedding service if port 8090 is not running.
+7. Update this register with exact commit, CI run IDs, device results and any remaining blockers. Do not mark the product release-ready while any critical gate is unverified.
 
 ## Acceptance and safety rules
 
-- GitHub `main` is authoritative. Each implementation stays on a dedicated branch and PR.
+- GitHub `main` is authoritative; rebuild work from current `main`, never merge stale stacked branches.
 - Never commit memory, prompts, tool arguments/results, credentials, local exports or private logs.
-- No module entrypoint executes merely because its manifest validates.
-- No operating mode bypasses the existing authorization/confirmation policy.
-- No encrypted restore overwrites live stores without a separate reviewed transaction and explicit user confirmation.
-- CI is necessary but does not replace runtime, backup, recovery and privacy acceptance on the POCO F6.
-- Do not mark a roadmap item complete until code, automated tests, device acceptance and recovery evidence all exist.
+- Module manifest validation does not execute entrypoints or grant permissions.
+- Operating modes do not bypass the existing authorization/confirmation policy.
+- Encrypted restore must not overwrite live stores without a separate reviewed transaction and explicit confirmation.
+- The configured canonical memory path under Android shared storage is not equivalent to Termux-private storage; apps with broad or user-granted storage access may read it.
+- CI is necessary but does not replace runtime, backup, recovery and privacy acceptance on POCO F6.
+- Report verified facts, warnings and unverified assumptions separately.

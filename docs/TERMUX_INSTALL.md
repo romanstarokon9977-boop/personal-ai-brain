@@ -8,7 +8,7 @@
 
 ```bash
 pkg update && pkg upgrade
-pkg install python git nodejs python-cryptography
+pkg install python git nodejs
 ```
 
 Убедиться, что доступны Python, Git и Node.js:
@@ -50,9 +50,6 @@ git pull --ff-only
 ```bash
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
-
-# Проверить системный пакет криптографии для зашифрованного экспорта:
-python -c "from cryptography.hazmat.primitives.ciphers.aead import AESGCM; print('AES-GCM: OK')"
 ```
 
 Для необязательного шифрования резервных копий в Termux используется системный пакет python-cryptography; не устанавливайте cryptography через pip на Android.
@@ -115,6 +112,15 @@ mkdir -p /storage/emulated/0/Documents/AI_Brain
 
 ## 6. Зашифрованный переносимый экспорт и восстановление
 
+Эта возможность необязательна. Для неё установите системный пакет Termux
+(не используйте pip для сборки cryptography на Android):
+
+```bash
+pkg install python-cryptography
+python -c "from cryptography.hazmat.primitives.ciphers.aead import AESGCM; print('AES-GCM: OK')"
+```
+
+
 Команда `резервная копия зашифровать` создаёт файл `.pabenc` с памятью, задачами и состоянием модулей. Используется AES-256-GCM и scrypt. Парольная фраза вводится скрыто, не записывается в файл или журнал. Существующий файл экспорта не перезаписывается.
 
 Команды `резервная копия проверить` и `резервная копия расшифровать` проверяют аутентичность и расшифровывают данные только в новый staging-каталог. Они не изменяют рабочие хранилища.
@@ -168,3 +174,47 @@ GitHub Actions CI выполняет компиляцию перечисленн
 - локальные сервисы — только те процессы, которые пользователь намеренно запустил.
 
 Устройство-специфичные проверки, резервное копирование и критерии выпуска описаны в [Product Readiness Register](PRODUCT_READINESS.md).
+
+
+## 11. Installer, diagnostics and device acceptance
+
+From the repository root:
+
+```bash
+bash scripts/install_termux.sh
+```
+
+For optional AES-GCM encrypted backup support:
+
+```bash
+bash scripts/install_termux.sh --with-crypto
+```
+
+The installer installs Termux packages and the required Python dependencies,
+installs the locked MCP filesystem server from its npm lockfile, creates
+private runtime directories with restrictive permissions, rejects symlinked
+runtime paths, and compiles the current project entry points. It does
+not pull Git changes, overwrite configuration, create or modify memory files,
+download local models, or display API-key values.
+
+Run the read-only diagnostics:
+
+```bash
+bash scripts/doctor_termux.sh
+```
+
+After updating to the reviewed release commit, run the on-device acceptance
+suite:
+
+```bash
+python scripts/device_acceptance.py --require-main
+```
+
+The acceptance suite runs the complete unittest discovery unless
+`--skip-tests` is supplied. It checks the dashboard privacy renderer, audit
+journal integrity, runtime permissions, configured memory-file accessibility,
+local loopback ports and Git checkout state. Warnings such as shared Android
+storage or stopped optional services require review; they are not silently
+reported as successful isolation.
+
+Safe source removal guidance: [UNINSTALL.md](UNINSTALL.md).
