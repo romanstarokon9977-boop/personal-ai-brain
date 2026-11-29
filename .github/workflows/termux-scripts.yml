@@ -24,10 +24,18 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.14"
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - name: Validate shell syntax
         run: |
           bash -n scripts/install_termux.sh
           bash -n scripts/doctor_termux.sh
+      - name: Install locked MCP filesystem package
+        run: |
+          npm ci --prefix mcp_servers/filesystem
+          test -f mcp_servers/filesystem/node_modules/@modelcontextprotocol/server-filesystem/dist/index.js
       - name: Compile acceptance script
         run: python -m py_compile scripts/device_acceptance.py
       - name: Run dashboard privacy regression
