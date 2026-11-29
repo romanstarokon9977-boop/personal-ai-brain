@@ -48,7 +48,7 @@ __all__ = [
 
 # === Paths (module-level; могут быть переопределены в тестах) ===
 
-_DIR = os.path.dirname(os.path.abspath(__file__))
+_DIR = os.path.join(os.path.expanduser("~"), ".personal_ai_brain")
 STATE_PATH = os.path.join(_DIR, "module_state.json")
 TMP_PATH = os.path.join(_DIR, "module_state.json.tmp")
 
