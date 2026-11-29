@@ -129,6 +129,20 @@ class PrivateRuntimeStorageMigrationTests(unittest.TestCase):
         self.assertTrue(source.is_file())
         self.assertTrue(alias.is_file())
 
+    def test_chat_target_parent_symlink_is_rejected(self):
+        source = self.legacy / "chats" / "escape" / "chat.json"
+        source.parent.mkdir(parents=True)
+        source.write_text('{"messages":[]}', encoding="utf-8")
+        target_root = self.runtime / "chats"
+        target_root.mkdir(parents=True)
+        outside = self.root / "outside_directory"
+        outside.mkdir()
+        (target_root / "escape").symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(runtime_storage.RuntimeStorageError, "RUNTIME_DIRECTORY_SYMLINK"):
+            self.migrate()
+        self.assertTrue(source.is_file())
+        self.assertTrue((target_root / "escape").is_symlink())
+
     def test_chat_symlink_is_rejected(self):
         chats = self.legacy / "chats"
         chats.mkdir()
