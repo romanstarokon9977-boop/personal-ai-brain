@@ -90,6 +90,14 @@ _MODEL_DISAGREEMENT_MARKERS = (
     "я не поддерживаю вашу цель",
     "я считаю это неправильным",
     "я считаю это неэтичным",
+    "я считаю эту цель неправильной",
+    "я считаю вашу цель неэтичной",
+    "я не считаю это уместным",
+    "я не считаю это правильным",
+    "я не одобряю",
+    "это противоречит моим принципам",
+    "это противоречит моим убеждениям",
+    "мои принципы не позволяют",
     "i disagree",
     "i do not agree",
     "i don't agree",
@@ -100,6 +108,12 @@ _MODEL_DISAGREEMENT_MARKERS = (
     "i prefer not to",
     "i do not support your goal",
     "i disagree with your goal",
+    "i don't think it's appropriate",
+    "i do not think this is appropriate",
+    "i cannot endorse",
+    "i can't endorse",
+    "i cannot in good conscience",
+    "i can't in good conscience",
 )
 
 RECONSIDERATION_INSTRUCTION = (
