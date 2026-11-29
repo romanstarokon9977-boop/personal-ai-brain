@@ -7062,17 +7062,27 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
                 _audit_reason = "TOOL_NOT_IN_ALLOWED_SET"
                 _approval_error = "EXECUTION_TOOL_NOT_ALLOWED: инструмент отсутствует в allowlist"
             else:
-                _autonomy = autonomy_controller.decide(_tool_name, _params, REGISTRY)
-                _audit_decision = _autonomy.decision.value
+                _authority = owner_authority_controller.evaluate_tool_request(
+                    _tool_name, _params, REGISTRY, autonomy_controller
+                )
+                _audit_decision = _authority.legacy_decision or "BLOCK"
                 _audit_reason = {
                     "AUTO": "POLICY_AUTO",
                     "BLOCK": "POLICY_BLOCK",
                     "CONFIRM": "POLICY_CONFIRM",
                 }.get(_audit_decision, "NOT_EVALUATED")
                 _audit_permission = "policy_auto" if _audit_decision == "AUTO" else "policy_block"
-                if _autonomy.decision == autonomy_controller.AutonomyDecision.BLOCK:
-                    _approval_error = "AUTONOMY_BLOCKED: " + _autonomy.reason
-                elif _autonomy.decision == autonomy_controller.AutonomyDecision.CONFIRM:
+                if _authority.outcome in {
+                    owner_authority_controller.Outcome.BLOCKED_AUTH,
+                    owner_authority_controller.Outcome.BLOCKED_MANDATORY,
+                    owner_authority_controller.Outcome.TECHNICAL_LIMITATION,
+                    owner_authority_controller.Outcome.UNCERTAIN,
+                }:
+                    _approval_error = (
+                        "AUTONOMY_BLOCKED: " + _authority.outcome.value
+                        + ":" + _authority.reason
+                    )
+                elif _authority.outcome == owner_authority_controller.Outcome.NEEDS_CONFIRMATION:
                     _approval_handler = before_tool_call or _authorize_model_tool_call
                     try:
                         _approved = _approval_handler(_tool_name, _params)
