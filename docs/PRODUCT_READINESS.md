@@ -108,7 +108,7 @@ The product may be called release-ready only when:
 ## Mobile browser dashboard candidate
 
 The optional browser panel binds only to 127.0.0.1. The HTML root contains no
-private data; the JSON endpoint requires a random bearer token in the
+private data; the JSON endpoint requires a random session bearer token in the
 Authorization header. The token is placed in the URL fragment (not sent in the
 HTTP request), removed from the address bar after load, and never written to
 server logs. Host, loopback client address, Origin and Fetch Metadata are
