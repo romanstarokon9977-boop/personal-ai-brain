@@ -80,6 +80,24 @@ class PrivateRuntimeStorageMigrationTests(unittest.TestCase):
         self.assertTrue(source.is_file())
         self.assertTrue(target.is_file())
 
+    def test_recovers_copy_completed_before_legacy_unlink(self):
+        source = self.legacy / "brain_memory.json"
+        source.write_text('{"version":2,"entries":[{"id":"recover"}]}', encoding="utf-8")
+        target = self.runtime / "memory" / "brain_memory.json"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(source.read_bytes())
+        self.migrate()
+        self.assertTrue(target.is_file())
+        self.assertFalse(source.exists())
+
+    def test_runtime_root_symlink_is_rejected(self):
+        real_root = self.root / "real_private"
+        real_root.mkdir()
+        self.runtime.parent.mkdir(parents=True)
+        self.runtime.symlink_to(real_root, target_is_directory=True)
+        with self.assertRaisesRegex(runtime_storage.RuntimeStorageError, "RUNTIME_DIRECTORY_SYMLINK"):
+            self.migrate()
+
     def test_symlink_source_is_rejected_without_following_it(self):
         outside = self.root / "outside.json"
         outside.write_text('{"secret":"not copied"}', encoding="utf-8")
