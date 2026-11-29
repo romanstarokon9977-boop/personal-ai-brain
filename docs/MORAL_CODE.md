@@ -16,6 +16,9 @@ or unsupported caution must not independently veto an otherwise permitted task.
   route when that specific condition is detected. The retry may still use the
   existing tool definitions, but every requested tool passes through the normal
   AUTO / CONFIRM / BLOCK policy and all existing validators.
+- The retry outcome is attached as response metadata. If the same subjective
+  veto persists, Brain preserves the original refusal and reports
+  `SUBJECTIVE_VETO_PERSISTED`; it does not claim that the task was completed.
 - The retry does not switch local models, change provider routing, grant new
   permissions, or disable confirmation gates. Generic refusal wording is not
   enough to trigger it.
@@ -57,6 +60,7 @@ fallback, model locks, local services, memory storage or privacy boundaries.
 
 Tests cover the moral-core instruction, deterministic disagreement markers,
 non-mutation of conversation history, one-shot same-route reconsideration for
-API and LOCAL paths, and the rule that generic refusal wording is not retried.
-These tests establish the runtime control flow, not universal compliance by every
+API and LOCAL paths, tool-call continuation under existing authorization,
+preservation of the retry context, persistent-veto reporting and the rule that
+generic refusal wording is not retried. These tests establish the runtime control flow, not universal compliance by every
 provider or model.
