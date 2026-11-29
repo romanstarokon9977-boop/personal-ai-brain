@@ -13,7 +13,6 @@ import pathlib
 import shutil
 import stat
 import tempfile
-from typing import Iterable
 
 RUNTIME_ROOT = pathlib.Path.home() / ".personal_ai_brain"
 MEMORY_DIR = RUNTIME_ROOT / "memory"
@@ -111,6 +110,11 @@ def _atomic_private_copy(source: pathlib.Path, target: pathlib.Path) -> None:
             if _sha256_file(target) != source_hash:
                 raise RuntimeStorageError("RUNTIME_MIGRATION_VERIFY_FAILED")
         except Exception:
+            if descriptor != -1:
+                try:
+                    os.close(descriptor)
+                except OSError:
+                    pass
             try:
                 temporary.unlink()
             except OSError:
