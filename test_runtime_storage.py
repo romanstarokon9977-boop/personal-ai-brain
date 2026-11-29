@@ -30,10 +30,11 @@ class PrivateRuntimeStorageMigrationTests(unittest.TestCase):
     def test_moves_and_verifies_memory_and_removes_shared_copy(self):
         source = self.legacy / "brain_memory.json"
         source.write_text('{"version":2,"entries":[{"id":"private"}]}', encoding="utf-8")
+        expected = source.read_bytes()
         result = self.migrate()
         target = self.runtime / "memory" / "brain_memory.json"
         self.assertTrue(result["ok"])
-        self.assertEqual(target.read_bytes(), source.read_bytes() if source.exists() else target.read_bytes())
+        self.assertEqual(target.read_bytes(), expected)
         self.assertFalse(source.exists())
         self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE((self.runtime / "memory").stat().st_mode), 0o700)
