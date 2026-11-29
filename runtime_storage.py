@@ -37,6 +37,8 @@ def _sha256_file(path: pathlib.Path) -> str:
         info = os.fstat(descriptor)
         if not stat.S_ISREG(info.st_mode):
             raise RuntimeStorageError("RUNTIME_SOURCE_NOT_REGULAR")
+        if info.st_nlink != 1:
+            raise RuntimeStorageError("RUNTIME_FILE_HARDLINK_UNSAFE")
         with os.fdopen(descriptor, "rb") as handle:
             descriptor = -1
             for chunk in iter(lambda: handle.read(1024 * 1024), b""):
@@ -65,6 +67,8 @@ def _atomic_private_copy(source: pathlib.Path, target: pathlib.Path) -> None:
     source_info = source.lstat()
     if not stat.S_ISREG(source_info.st_mode):
         raise RuntimeStorageError("RUNTIME_SOURCE_NOT_REGULAR")
+    if source_info.st_nlink != 1:
+        raise RuntimeStorageError("RUNTIME_FILE_HARDLINK_UNSAFE")
     if target.is_symlink():
         raise RuntimeStorageError("RUNTIME_TARGET_SYMLINK")
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -87,6 +91,10 @@ def _atomic_private_copy(source: pathlib.Path, target: pathlib.Path) -> None:
                 source_info = os.fstat(source_descriptor)
                 if not stat.S_ISREG(source_info.st_mode):
                     raise RuntimeStorageError("RUNTIME_SOURCE_NOT_REGULAR")
+                if (source_info.st_dev, source_info.st_ino) != (source.lstat().st_dev, source.lstat().st_ino):
+                    raise RuntimeStorageError("RUNTIME_SOURCE_CHANGED")
+                if source_info.st_nlink != 1:
+                    raise RuntimeStorageError("RUNTIME_FILE_HARDLINK_UNSAFE")
                 with os.fdopen(descriptor, "wb") as output, os.fdopen(source_descriptor, "rb") as input_file:
                     descriptor = -1
                     source_descriptor = -1
@@ -112,6 +120,11 @@ def _atomic_private_copy(source: pathlib.Path, target: pathlib.Path) -> None:
     # The private copy is verified before the shared-storage source is removed.
     if _sha256_file(target) != source_hash:
         raise RuntimeStorageError("RUNTIME_MIGRATION_VERIFY_FAILED")
+    current_info = source.lstat()
+    if (current_info.st_dev, current_info.st_ino) != (source_info.st_dev, source_info.st_ino):
+        raise RuntimeStorageError("RUNTIME_SOURCE_CHANGED")
+    if _sha256_file(source) != source_hash:
+        raise RuntimeStorageError("RUNTIME_SOURCE_CHANGED")
     source.unlink()
 
 
