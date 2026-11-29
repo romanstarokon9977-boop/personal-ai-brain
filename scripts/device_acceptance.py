@@ -13,6 +13,7 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 MEMORY_FILE = pathlib.Path("/storage/emulated/0/Documents/AI_Brain/brain_memory.json")
 RUNTIME_ROOT = pathlib.Path.home() / ".personal_ai_brain"
 
