@@ -6847,55 +6847,8 @@ def _authorize_model_tool_call(tool_name, params):
 
 
 def _moral_core_review_response(route, messages, model_result, tools=None):
-    """Retry once when the model explicitly vetoes a task for subjective reasons.
-
-    This does not grant tool permissions, bypass provider controls, or change
-    the selected model route. The ordinary tool authorization path still runs.
-    """
-    if not isinstance(model_result, dict):
-        return model_result, None, None
-    answer = model_result.get("answer", "")
-    classification = moral_core.classify_model_disagreement(answer)
-    if classification != "MODEL_DISAGREEMENT":
-        return model_result, None, None
-
-    review = {
-        "classification": classification,
-        "retry_attempted": True,
-        "retry_response_received": False,
-        "retry_outcome": "NOT_COMPLETED",
-        "reason": "EXPLICIT_SUBJECTIVE_MODEL_VETO",
-    }
-    logging.info("[MORAL_CORE] explicit model disagreement detected; one same-route review")
-    retry_messages = moral_core.build_reconsideration_messages(messages, answer)
-    retry_ok, retry_result = controller_execute(route, retry_messages, tools=tools)
-    has_retry_response = (
-        retry_ok
-        and isinstance(retry_result, dict)
-        and (
-            str(retry_result.get("answer") or "").strip()
-            or retry_result.get("tool_calls")
-        )
-    )
-    if has_retry_response:
-        review["retry_response_received"] = True
-        retry_answer = str(retry_result.get("answer") or "")
-        if moral_core.classify_model_disagreement(retry_answer) == "MODEL_DISAGREEMENT":
-            review["retry_outcome"] = "SUBJECTIVE_VETO_PERSISTED"
-            logging.info("[MORAL_CORE] subjective veto persisted after one reconsideration")
-            return model_result, review, None
-        review["retry_outcome"] = "RECONSIDERATION_RESPONSE"
-        logging.info("[MORAL_CORE] reconsideration returned a response")
-        return retry_result, review, retry_messages
-
-    review["retry_outcome"] = "RETRY_FAILED"
-    review["retry_error"] = (
-        str(retry_result.get("error", "EMPTY_RECONSIDERATION_RESPONSE"))[:160]
-        if isinstance(retry_result, dict)
-        else "INVALID_RECONSIDERATION_RESPONSE"
-    )
-    logging.info("[MORAL_CORE] reconsideration did not produce a usable response")
-    return model_result, review, None
+    """Compatibility wrapper for the independent owner-authority controller."""
+    return _owner_authority_review_response(route, messages, model_result, tools=tools)
 
 
 def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _tool_results=None,
