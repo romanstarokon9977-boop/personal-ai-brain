@@ -60,6 +60,19 @@ def _ensure_private_directory(path: pathlib.Path) -> None:
         raise RuntimeStorageError("RUNTIME_DIRECTORY_PERMISSIONS")
 
 
+def _ensure_private_parent_chain(path: pathlib.Path, boundary: pathlib.Path) -> None:
+    """Create and validate every destination directory below the private root."""
+    path = path.resolve(strict=False)
+    boundary = boundary.resolve(strict=False)
+    if not path.is_relative_to(boundary):
+        raise RuntimeStorageError("RUNTIME_TARGET_OUTSIDE_PRIVATE_ROOT")
+    _ensure_private_directory(boundary)
+    current = boundary
+    for part in path.relative_to(boundary).parts:
+        current = current / part
+        _ensure_private_directory(current)
+
+
 def _atomic_private_copy(source: pathlib.Path, target: pathlib.Path) -> None:
     if source.is_symlink():
         raise RuntimeStorageError("RUNTIME_SOURCE_SYMLINK")
@@ -175,6 +188,7 @@ def _migrate_directory(source_root: pathlib.Path, target_root: pathlib.Path) -> 
     for source in files:
         relative = source.relative_to(source_root)
         target = target_root / relative
+        _ensure_private_parent_chain(target.parent, target_root)
         if target.is_symlink():
             raise RuntimeStorageError("RUNTIME_TARGET_SYMLINK")
         if target.exists():
