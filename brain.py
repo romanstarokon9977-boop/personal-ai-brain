@@ -6948,13 +6948,7 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
         goal_check = last_tool_result_data.get("goal_verification")
         goal_status = goal_check.get("status") if isinstance(goal_check, dict) else None
         error_text = str(last_tool_result_data.get("error") or "")
-        policy_blocked = error_text.startswith((
-            "USER_DENIED:",
-            "[DENIED-BAN:",
-            "AUTONOMY_BLOCKED:",
-            "EXECUTION_TOOL_NOT_ALLOWED:",
-        ))
-        failed = last_tool_result_data.get("ok") is not True and not policy_blocked
+        failed = last_tool_result_data.get("ok") is not True
         unverified = isinstance(goal_check, dict) and goal_status != "PASS"
         if not (failed or unverified):
             return model_result
@@ -6963,6 +6957,19 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
         error = str(last_tool_result_data.get("error") or "")
         error_code = str(last_tool_result_data.get("error_code") or "")
         reasons = goal_check.get("reasons", []) if isinstance(goal_check, dict) else []
+        failure_decision = owner_authority_controller.classify_tool_failure(last_tool_result_data)
+        status_text = {
+            owner_authority_controller.Outcome.BLOCKED_AUTH:
+                "НЕ ВЫПОЛНЕНО: действие не прошло действующую проверку полномочий или подтверждения.",
+            owner_authority_controller.Outcome.BLOCKED_MANDATORY:
+                "НЕ ВЫПОЛНЕНО: сработала обязательная защитная граница.",
+            owner_authority_controller.Outcome.TECHNICAL_LIMITATION:
+                "НЕ ВЫПОЛНЕНО: необходимая техническая возможность недоступна.",
+            owner_authority_controller.Outcome.PROVIDER_LIMITATION:
+                "НЕ ВЫПОЛНЕНО: провайдер вернул подтверждённое ограничение.",
+            owner_authority_controller.Outcome.UNCERTAIN:
+                "НЕ УДАЛОСЬ ПРОВЕРИТЬ: достоверного подтверждения результата нет.",
+        }.get(failure_decision.outcome, "НЕ УДАЛОСЬ ПРОВЕРИТЬ: достоверного подтверждения результата нет.")
         details = []
         if error:
             details.append(f"Причина: {error[:500]}")
@@ -6972,17 +6979,19 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
             details.append(f"Goal Verifier: {goal_status}")
         if reasons:
             details.append("Причины проверки: " + ", ".join(str(item) for item in reasons[:10]))
-        answer = (
-            f"Операция не подтверждена: последний вызов инструмента «{tool_name}» "
-            "завершился ошибкой или не прошёл проверку. "
-            "Я не могу сообщить, что действие выполнено."
-        )
+        answer = f"{status_text}\nИнструмент: {tool_name}"
         if details:
             answer += "\n" + "\n".join(details)
         guarded = dict(model_result) if isinstance(model_result, dict) else {}
         guarded.update({
             "answer": answer,
-            "tool_execution_status": "failed_or_unverified",
+            "tool_execution_status": failure_decision.outcome.value,
+            "owner_authority": {
+                "outcome": failure_decision.outcome.value,
+                "reason": failure_decision.reason,
+                "evidence_source": failure_decision.evidence_source,
+                "execution_claim": False,
+            },
             "tool_failure": dict(last_tool_result_data),
             "model_answer_suppressed": True,
         })
