@@ -104,6 +104,30 @@ class ProviderSwitchingTests(unittest.TestCase):
         self.assertEqual(broken["provider_error_code"], "PROVIDER_ERROR")
         self.assertNotIn("must not leak", str(broken))
 
+    def test_builtin_adapters_wrap_existing_provider_clients(self):
+        service = {"url": "http://127.0.0.1:8085", "model": "local"}
+        with mock.patch.object(
+            brain, "ask_model", return_value=(True, {"answer": "api"})
+        ) as api_call:
+            api_ok, api_result = brain.PROVIDER_REGISTRY.execute("API", "api-model", [])
+        with mock.patch.object(
+            brain, "ask_gemini_model", return_value=(True, {"answer": "gemini"})
+        ) as gemini_call:
+            gemini_ok, gemini_result = brain.PROVIDER_REGISTRY.execute("GEMINI", "gemini-model", [])
+        with mock.patch.object(
+            brain, "ask_local_model", return_value=(True, {"answer": "local"})
+        ) as local_call:
+            local_ok, local_result = brain.PROVIDER_REGISTRY.execute(
+                "LOCAL", "local-model", [], service=service
+            )
+        self.assertTrue(api_ok and gemini_ok and local_ok)
+        self.assertEqual(api_result["answer"], "api")
+        self.assertEqual(gemini_result["answer"], "gemini")
+        self.assertEqual(local_result["answer"], "local")
+        api_call.assert_called_once()
+        gemini_call.assert_called_once()
+        local_call.assert_called_once_with(service, [], tools=None)
+
     def test_controller_routes_all_layers_through_registry(self):
         diag = {
             "input_size": 10,
