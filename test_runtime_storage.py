@@ -100,6 +100,23 @@ class PrivateRuntimeStorageMigrationTests(unittest.TestCase):
         with self.assertRaisesRegex(runtime_storage.RuntimeStorageError, "RUNTIME_DIRECTORY_SYMLINK"):
             self.migrate()
 
+    def test_existing_private_store_symlink_is_rejected_without_legacy_source(self):
+        self.runtime.mkdir(parents=True)
+        outside = self.root / "outside_tasks.json"
+        outside.write_text('{"schema_version":1,"tasks":[]}', encoding="utf-8")
+        (self.runtime / "tasks.json").symlink_to(outside)
+        with self.assertRaisesRegex(runtime_storage.RuntimeStorageError, "RUNTIME_TARGET_SYMLINK"):
+            self.migrate()
+
+    def test_existing_private_chat_symlink_is_rejected(self):
+        chats = self.runtime / "chats"
+        chats.mkdir(parents=True)
+        outside = self.root / "outside_chat.json"
+        outside.write_text('{"messages":[]}', encoding="utf-8")
+        (chats / "chat.json").symlink_to(outside)
+        with self.assertRaisesRegex(runtime_storage.RuntimeStorageError, "RUNTIME_TARGET_SYMLINK"):
+            self.migrate()
+
     def test_startup_fails_if_any_legacy_store_remains(self):
         with mock.patch.object(
             runtime_storage,
