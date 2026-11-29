@@ -8,11 +8,11 @@ if [[ "${PREFIX:-}" != *"/com.termux/files/usr" ]] || ! command -v pkg >/dev/nul
   exit 1
 fi
 
-printf '%s\n' "[1/5] Updating package index and installing core runtime..."
+printf '%s\n' "[1/6] Updating package index and installing core runtime..."
 pkg update -y
 pkg install -y python git nodejs
 
-printf '%s\n' "[2/5] Checking Python version..."
+printf '%s\n' "[2/6] Checking Python version..."
 python - <<'PY'
 import sys
 if sys.version_info < (3, 11):
@@ -20,22 +20,26 @@ if sys.version_info < (3, 11):
 print("Python", sys.version.split()[0], "OK")
 PY
 
-printf '%s\n' "[3/5] Installing core Python dependencies..."
+printf '%s\n' "[3/6] Installing core Python dependencies..."
 python -m pip install --disable-pip-version-check -r "$ROOT/requirements.txt"
 
+printf '%s\n' "[4/6] Installing pinned MCP filesystem dependencies..."
+npm ci --prefix "$ROOT/mcp_servers/filesystem"
+test -f "$ROOT/mcp_servers/filesystem/node_modules/@modelcontextprotocol/server-filesystem/dist/index.js"
+
 if [[ "${1:-}" == "--with-crypto" ]]; then
-  printf '%s\n' "[4/5] Installing optional encrypted-backup support..."
+  printf '%s\n' "[5/6] Installing optional encrypted-backup support..."
   pkg install -y python-cryptography
   python - <<'PY'
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 print("AES-GCM support: OK")
 PY
 else
-  printf '%s\n' "[4/5] Skipping optional encrypted-backup support."
+  printf '%s\n' "[5/6] Skipping optional encrypted-backup support."
   printf '%s\n' "Run again with --with-crypto to install Termux python-cryptography."
 fi
 
-printf '%s\n' "[5/5] Creating private runtime directories..."
+printf '%s\n' "[6/6] Creating private runtime directories..."
 for path in \
   "$HOME/.personal_ai_brain" \
   "$HOME/.personal_ai_brain/audit" \
