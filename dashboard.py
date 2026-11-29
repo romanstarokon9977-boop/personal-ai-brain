@@ -32,6 +32,8 @@ def _safe_label(value, fallback):
     candidate = value.strip()
     if not candidate:
         return fallback
+    if candidate in {fallback, "скрыта", "не выбрана", "неизвестен", "н/д"}:
+        return candidate
     if (
         privacy_policy.contains_secret_data(candidate)
         or privacy_policy.contains_personal_data(candidate)
