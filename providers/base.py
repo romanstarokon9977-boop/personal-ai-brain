@@ -69,6 +69,14 @@ def normalize_error_code(error: Any) -> str:
     if (
         "HTTP_5" in text
         or "LOCAL_HTTP_5" in text
+        or "CONNECTIONERROR" in text
+        or "CONNECTION ERROR" in text
+        or "CONNECTION RESET" in text
+        or "CONNECTION REFUSED" in text
+        or "NETWORK IS UNREACHABLE" in text
+        or "MAX RETRIES EXCEEDED" in text
+        or "NAME OR SERVICE NOT KNOWN" in text
+        or "DNS" in text
         or re.search(r"(?<!\d)(?:500|502|503|504)(?!\d)", text)
     ):
         return "TRANSIENT"
@@ -78,7 +86,9 @@ def normalize_error_code(error: Any) -> str:
         or "FORBIDDEN" in text
         or "API KEY" in text
         or "API_KEY" in text
-        or "AUTH" in text
+        or text == "AUTH"
+        or text.startswith("AUTH_")
+        or "AUTHENTICATION" in text
         or "НЕ УСТАНОВЛЕН" in text
     ):
         return "AUTH"
@@ -117,9 +127,10 @@ def normalize_provider_result(provider: str, model_id: str, ok: Any, raw: Any):
         payload["retryable"] = False
         return True, payload
 
-    code = normalize_error_code(
-        payload.get("provider_error_code") or payload.get("error")
-    )
+    error_value = payload.get("error")
+    if error_value is None:
+        error_value = payload.get("provider_error_code")
+    code = normalize_error_code(error_value)
     payload["provider_error_code"] = code
     payload["retryable"] = code in {"RATE_LIMIT", "TIMEOUT", "TRANSIENT"}
     return False, payload
