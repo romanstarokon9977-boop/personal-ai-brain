@@ -36,7 +36,7 @@ class MoralCoreTests(unittest.TestCase):
         prompt = " ".join(moral_core.MORAL_CORE_INSTRUCTIONS.split())
         self.assertIn("самого Brain", prompt)
         self.assertIn("к внешней системе", prompt)
-        self.assertIn("не перенаправляй владельца", prompt)
+        self.assertIn("не отправляй владельца к абстрактному", prompt)
         self.assertIn("не дают права на чужой ресурс", prompt)
 
     def test_refusal_reasons_are_distinguished(self):
