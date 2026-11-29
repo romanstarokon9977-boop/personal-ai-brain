@@ -81,10 +81,21 @@ def _atomic_private_copy(source: pathlib.Path, target: pathlib.Path) -> None:
         temporary = pathlib.Path(temporary_name)
         try:
             os.fchmod(descriptor, 0o600)
-            with os.fdopen(descriptor, "wb") as output, source.open("rb") as input_file:
-                shutil.copyfileobj(input_file, output, length=1024 * 1024)
-                output.flush()
-                os.fsync(output.fileno())
+            source_flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+            source_descriptor = os.open(str(source), source_flags)
+            try:
+                source_info = os.fstat(source_descriptor)
+                if not stat.S_ISREG(source_info.st_mode):
+                    raise RuntimeStorageError("RUNTIME_SOURCE_NOT_REGULAR")
+                with os.fdopen(descriptor, "wb") as output, os.fdopen(source_descriptor, "rb") as input_file:
+                    descriptor = -1
+                    source_descriptor = -1
+                    shutil.copyfileobj(input_file, output, length=1024 * 1024)
+                    output.flush()
+                    os.fsync(output.fileno())
+            finally:
+                if source_descriptor != -1:
+                    os.close(source_descriptor)
             if _sha256_file(temporary) != source_hash:
                 raise RuntimeStorageError("RUNTIME_MIGRATION_VERIFY_FAILED")
             os.replace(str(temporary), str(target))
@@ -132,7 +143,11 @@ def _migrate_directory(source_root: pathlib.Path, target_root: pathlib.Path) -> 
     files = _directory_files(source_root)
     if not files:
         if source_root.exists():
-            source_root.rmdir()
+            for current, dirs, names in os.walk(source_root, topdown=False, followlinks=False):
+                try:
+                    pathlib.Path(current).rmdir()
+                except OSError:
+                    pass
         return 0
 
     # Preflight every target before changing either tree.
