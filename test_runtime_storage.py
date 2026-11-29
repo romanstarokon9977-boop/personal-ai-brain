@@ -89,6 +89,7 @@ class PrivateRuntimeStorageMigrationTests(unittest.TestCase):
         self.migrate()
         self.assertTrue(target.is_file())
         self.assertFalse(source.exists())
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
 
     def test_runtime_root_symlink_is_rejected(self):
         real_root = self.root / "real_private"
