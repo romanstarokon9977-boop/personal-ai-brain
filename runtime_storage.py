@@ -151,7 +151,9 @@ def _directory_files(source_root: pathlib.Path) -> list[pathlib.Path]:
                 raise RuntimeStorageError("RUNTIME_SOURCE_NOT_DIRECTORY")
         for name in names:
             candidate = current_path / name
-            if candidate.is_symlink() or not candidate.is_file():
+            if candidate.is_symlink():
+                raise RuntimeStorageError("RUNTIME_SOURCE_SYMLINK")
+            if not candidate.is_file():
                 raise RuntimeStorageError("RUNTIME_SOURCE_UNSAFE_ENTRY")
             files.append(candidate)
     return files
