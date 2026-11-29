@@ -54,7 +54,7 @@ jobs:
       - name: Compile project modules and test modules
         run: |
           python -m py_compile \
-            integrity_audit.py test_integrity_audit.py module_contract.py test_module_contract.py \
+            runtime_storage.py test_runtime_storage.py integrity_audit.py test_integrity_audit.py module_contract.py test_module_contract.py \
             privacy_policy.py test_privacy_policy.py test_cpa_privacy.py test_sensitive_cloud_consent.py \
             providers/__init__.py providers/base.py providers/registry.py test_provider_adapters.py test_provider_switching.py \
             action_audit.py test_action_audit.py test_memory_action_audit.py test_task_action_audit.py test_action_audit_privacy_hardening.py \
@@ -92,6 +92,7 @@ jobs:
         run: |
           set -euo pipefail
           for test_module in \
+            test_runtime_storage
             test_integrity_audit \
             test_sensitive_cloud_consent \
             test_dashboard \
