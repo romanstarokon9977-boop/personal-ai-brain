@@ -1,0 +1,104 @@
+import os
+import pathlib
+import stat
+import tempfile
+import unittest
+
+import runtime_storage
+
+
+class PrivateRuntimeStorageMigrationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="pab_runtime_storage_")
+        self.root = pathlib.Path(self.temp.name)
+        self.runtime = self.root / "private" / ".personal_ai_brain"
+        self.project = self.root / "project"
+        self.legacy = self.root / "shared" / "Documents" / "AI_Brain"
+        self.project.mkdir()
+        self.legacy.mkdir(parents=True)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def migrate(self):
+        return runtime_storage.migrate_legacy_runtime_data(
+            runtime_root=self.runtime,
+            project_root=self.project,
+            legacy_root=self.legacy,
+        )
+
+    def test_moves_and_verifies_memory_and_removes_shared_copy(self):
+        source = self.legacy / "brain_memory.json"
+        source.write_text('{"version":2,"entries":[{"id":"private"}]}', encoding="utf-8")
+        result = self.migrate()
+        target = self.runtime / "memory" / "brain_memory.json"
+        self.assertTrue(result["ok"])
+        self.assertEqual(target.read_bytes(), source.read_bytes() if source.exists() else target.read_bytes())
+        self.assertFalse(source.exists())
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE((self.runtime / "memory").stat().st_mode), 0o700)
+
+    def test_moves_chat_tree_and_preserves_relative_paths(self):
+        source = self.legacy / "chats" / "archive" / "chat.json"
+        source.parent.mkdir(parents=True)
+        source.write_text('{"messages":[]}', encoding="utf-8")
+        self.migrate()
+        target = self.runtime / "chats" / "archive" / "chat.json"
+        self.assertEqual(target.read_text(encoding="utf-8"), '{"messages":[]}')
+        self.assertFalse((self.legacy / "chats").exists())
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+
+    def test_moves_project_task_and_module_stores(self):
+        tasks = self.project / "tasks.json"
+        modules = self.project / "module_state.json"
+        tasks.write_text('{"schema_version":1,"tasks":[]}', encoding="utf-8")
+        modules.write_text('{"version":1,"disabled":[]}', encoding="utf-8")
+        self.migrate()
+        self.assertTrue((self.runtime / "tasks.json").is_file())
+        self.assertTrue((self.runtime / "module_state.json").is_file())
+        self.assertFalse(tasks.exists())
+        self.assertFalse(modules.exists())
+
+    def test_idempotent_after_completed_migration(self):
+        source = self.legacy / "brain_memory_candidates.json"
+        source.write_text('[]', encoding="utf-8")
+        self.migrate()
+        result = self.migrate()
+        self.assertTrue(result["ok"])
+        self.assertFalse(source.exists())
+        self.assertEqual((self.runtime / "memory" / source.name).read_text(), "[]")
+
+    def test_conflict_fails_closed_and_keeps_shared_source(self):
+        source = self.legacy / "brain_memory.json"
+        source.write_text('{"version":2,"entries":[{"id":"source"}]}', encoding="utf-8")
+        target = self.runtime / "memory" / "brain_memory.json"
+        target.parent.mkdir(parents=True)
+        target.write_text('{"version":2,"entries":[{"id":"different"}]}', encoding="utf-8")
+        with self.assertRaisesRegex(runtime_storage.RuntimeStorageError, "RUNTIME_MIGRATION_CONFLICT"):
+            self.migrate()
+        self.assertTrue(source.is_file())
+        self.assertTrue(target.is_file())
+
+    def test_symlink_source_is_rejected_without_following_it(self):
+        outside = self.root / "outside.json"
+        outside.write_text('{"secret":"not copied"}', encoding="utf-8")
+        source = self.legacy / "brain_memory.json"
+        source.symlink_to(outside)
+        with self.assertRaisesRegex(runtime_storage.RuntimeStorageError, "RUNTIME_SOURCE_SYMLINK"):
+            self.migrate()
+        self.assertTrue(source.is_symlink())
+        self.assertFalse((self.runtime / "memory" / source.name).exists())
+
+    def test_chat_symlink_is_rejected(self):
+        chats = self.legacy / "chats"
+        chats.mkdir()
+        outside = self.root / "outside.json"
+        outside.write_text("private", encoding="utf-8")
+        (chats / "escape.json").symlink_to(outside)
+        with self.assertRaisesRegex(runtime_storage.RuntimeStorageError, "RUNTIME_SOURCE_SYMLINK"):
+            self.migrate()
+        self.assertTrue((chats / "escape.json").is_symlink())
+
+
+if __name__ == "__main__":
+    unittest.main()
