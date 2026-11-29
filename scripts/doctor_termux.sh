@@ -26,6 +26,7 @@ print("requests:", "available" if importlib.util.find_spec("requests") else "MIS
 print("cryptography:", "available" if importlib.util.find_spec("cryptography") else "optional package not installed")
 print("Node.js:", "available" if shutil.which("node") else "MISSING")
 print("Git:", "available" if shutil.which("git") else "MISSING")
+print("MCP filesystem server:", "available" if (root / "mcp_servers/filesystem/node_modules/@modelcontextprotocol/server-filesystem/dist/index.js").is_file() else "MISSING")
 print("OpenRouter key:", "configured" if os.environ.get("OPENROUTER_API_KEY") else "not set")
 print("Gemini key:", "configured" if os.environ.get("GEMINI_API_KEY") else "not set")
 
