@@ -9,7 +9,7 @@ from task_manager import TaskManager, TaskManagerError
 
 class TaskActionAuditTests(unittest.TestCase):
     def test_task_mutation_is_audited_without_task_payload(self):
-        with tempfile.TemporaryDirectory() as root:
+        with tempfile.TemporaryDirectory(dir=str(Path.home())) as root:
             store = Path(root) / "tasks.json"
             audit_path = Path(root) / "audit.jsonl"
             with patch("action_audit._DEFAULT_PATH", str(audit_path)):
@@ -23,7 +23,7 @@ class TaskActionAuditTests(unittest.TestCase):
             self.assertNotIn("PRIVATE_TASK_TITLE", audit_path.read_text(encoding="utf-8"))
 
     def test_task_store_setup_failure_is_audited(self):
-        with tempfile.TemporaryDirectory() as root:
+        with tempfile.TemporaryDirectory(dir=str(Path.home())) as root:
             parent = Path(root) / "not_a_directory"
             parent.write_text("occupied", encoding="utf-8")
             store = parent / "tasks.json"

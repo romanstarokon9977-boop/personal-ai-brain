@@ -9,7 +9,7 @@ import memory.memory_core as memory_core
 
 class MemoryActionAuditTests(unittest.TestCase):
     def test_memory_store_write_is_audited_without_memory_text(self):
-        with tempfile.TemporaryDirectory() as root:
+        with tempfile.TemporaryDirectory(dir=str(Path.home())) as root:
             memory_path = Path(root) / "memory.json"
             audit_path = Path(root) / "audit.jsonl"
             with patch.object(memory_core, "MEMORY_FILE", str(memory_path)), patch(
@@ -27,7 +27,7 @@ class MemoryActionAuditTests(unittest.TestCase):
             self.assertNotIn("PRIVATE_MEMORY_TEXT", audit_path.read_text(encoding="utf-8"))
 
     def test_failed_memory_write_is_audited_without_payload(self):
-        with tempfile.TemporaryDirectory() as root:
+        with tempfile.TemporaryDirectory(dir=str(Path.home())) as root:
             memory_path = Path(root) / "memory.json"
             audit_path = Path(root) / "audit.jsonl"
             memory_path.write_text("not-json-private-content", encoding="utf-8")
