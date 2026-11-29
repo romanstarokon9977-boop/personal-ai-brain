@@ -106,7 +106,6 @@ button{border:1px solid #42536c;border-radius:12px;background:#24344b;color:#fff
 @dataclass
 class MobileDashboardHandle:
     url: str = field(repr=False)
-    token: str = field(repr=False)
     server: ThreadingHTTPServer = field(repr=False)
     thread: threading.Thread = field(repr=False)
     _stopped: bool = field(default=False, init=False, repr=False)
@@ -115,10 +114,14 @@ class MobileDashboardHandle:
         if self._stopped:
             return
         self._stopped = True
-        self.server.shutdown()
-        self.server.server_close()
-        if self.thread.is_alive():
-            self.thread.join(timeout=2)
+        self.server.auth_token = ""
+        try:
+            self.server.shutdown()
+        finally:
+            self.server.server_close()
+            if self.thread.is_alive():
+                self.thread.join(timeout=2)
+            self.url = ""
 
 
 class _DashboardServer(ThreadingHTTPServer):
@@ -270,6 +273,7 @@ def start_mobile_dashboard(
         do_PATCH = _method_not_allowed
         do_DELETE = _method_not_allowed
         do_OPTIONS = _method_not_allowed
+        do_HEAD = _method_not_allowed
         do_TRACE = _method_not_allowed
         do_CONNECT = _method_not_allowed
 
@@ -288,4 +292,4 @@ def start_mobile_dashboard(
 
     actual_port = server.server_address[1]
     url = f"http://127.0.0.1:{actual_port}/#token={auth_token}"
-    return MobileDashboardHandle(url, auth_token, server, thread)
+    return MobileDashboardHandle(url, server, thread)
