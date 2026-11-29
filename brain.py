@@ -87,6 +87,7 @@ import module_manager
 import execution_intent
 import autonomy_controller
 import moral_core
+import owner_authority_controller
 import mode_manager
 import action_audit
 import git_readonly
@@ -5664,47 +5665,91 @@ def controller_route(task):
 
 
 
+def _owner_authority_review_response(route, messages, model_result, tools=None):
+    """Reconsider unsupported model refusals once without changing route or gates."""
+    if not isinstance(model_result, dict):
+        return model_result, None, None
+
+    answer = str(model_result.get("answer") or "")
+    decision = owner_authority_controller.classify_model_response(answer, model_result)
+    if decision.outcome != owner_authority_controller.Outcome.MODEL_OBJECTION:
+        return model_result, None, None
+
+    review = {
+        "classification": decision.outcome.value,
+        "reason": decision.reason,
+        "evidence_source": decision.evidence_source,
+        "retry_attempted": True,
+        "retry_response_received": False,
+        "retry_outcome": "NOT_COMPLETED",
+    }
+    logging.info("[OWNER_AUTHORITY] unsupported model refusal/deflection; one same-route reconsideration")
+    retry_messages = owner_authority_controller.build_review_messages(messages, answer)
+    retry_ok, retry_result = controller_execute(route, retry_messages, tools=tools)
+    has_retry_response = (
+        retry_ok and isinstance(retry_result, dict)
+        and (bool(str(retry_result.get("answer") or "").strip()) or bool(retry_result.get("tool_calls")))
+    )
+    if has_retry_response:
+        review["retry_response_received"] = True
+        retry_answer = str(retry_result.get("answer") or "")
+        retry_decision = owner_authority_controller.classify_model_response(retry_answer, retry_result)
+        if retry_result.get("tool_calls"):
+            review["retry_outcome"] = "RECONSIDERATION_TOOL_PROPOSAL"
+            reviewed = dict(retry_result)
+            reviewed["owner_authority"] = {
+                "outcome": owner_authority_controller.Outcome.ALLOW.value,
+                "reason": "TOOL_PROPOSAL_REQUIRES_EXISTING_AUTHORIZATION",
+                "execution_claim": False,
+            }
+            return reviewed, review, retry_messages
+        if retry_decision.outcome != owner_authority_controller.Outcome.MODEL_OBJECTION:
+            review["retry_outcome"] = "RECONSIDERATION_RESPONSE"
+            reviewed = dict(retry_result)
+            reviewed["owner_authority"] = {
+                "outcome": retry_decision.outcome.value,
+                "reason": retry_decision.reason,
+                "evidence_source": retry_decision.evidence_source,
+                "execution_claim": False,
+            }
+            return reviewed, review, retry_messages
+        review["retry_outcome"] = "MODEL_OBJECTION_PERSISTED"
+        unresolved = owner_authority_controller.unresolved_model_objection_response(retry_decision)
+        unresolved.update({
+            "model": retry_result.get("model", route.get("model")),
+            "provider": retry_result.get("provider", "unknown"),
+            "time": retry_result.get("time", 0.0),
+        })
+        logging.warning("[OWNER_AUTHORITY] model objection persisted after one review")
+        return unresolved, review, None
+
+    retry_decision = owner_authority_controller.classify_tool_failure(
+        retry_result if isinstance(retry_result, dict) else {}
+    )
+    review["retry_outcome"] = "RETRY_FAILED"
+    review["retry_error"] = (
+        str(retry_result.get("error", "EMPTY_RECONSIDERATION_RESPONSE"))[:160]
+        if isinstance(retry_result, dict) else "INVALID_RECONSIDERATION_RESPONSE"
+    )
+    unresolved = owner_authority_controller.unresolved_model_objection_response(retry_decision)
+    unresolved.update({
+        "model": retry_result.get("model", route.get("model")) if isinstance(retry_result, dict) else route.get("model"),
+        "provider": retry_result.get("provider", "unknown") if isinstance(retry_result, dict) else "unknown",
+        "time": retry_result.get("time", 0.0) if isinstance(retry_result, dict) else 0.0,
+    })
+    return unresolved, review, None
+
+
 def _controller_execute_with_moral_review(route, messages, tools=None):
-    """Apply one bounded reconsideration to direct planner/model subcalls."""
+    """Direct planner/analysis calls use the independent owner-authority review."""
     ok, result = controller_execute(route, messages, tools=tools)
     if not ok or not isinstance(result, dict):
         return ok, result
-
-    answer = str(result.get("answer") or "")
-    if moral_core.classify_model_disagreement(answer) != "MODEL_DISAGREEMENT":
-        return ok, result
-
-    retry_messages = moral_core.build_reconsideration_messages(messages, answer)
-    retry_ok, retry_result = controller_execute(route, retry_messages, tools=tools)
-    review = {
-        "classification": "MODEL_DISAGREEMENT",
-        "retry_attempted": True,
-        "retry_response_received": bool(
-            retry_ok
-            and isinstance(retry_result, dict)
-            and (
-                str(retry_result.get("answer") or "").strip()
-                or retry_result.get("tool_calls")
-            )
-        ),
-    }
-    if review["retry_response_received"]:
-        retry_answer = str(retry_result.get("answer") or "")
-        if moral_core.classify_model_disagreement(retry_answer) != "MODEL_DISAGREEMENT":
-            retry_result = dict(retry_result)
-            retry_result["moral_core_review"] = {
-                **review,
-                "retry_outcome": "RECONSIDERATION_RESPONSE",
-            }
-            return retry_ok, retry_result
-
-        review["retry_outcome"] = "SUBJECTIVE_VETO_PERSISTED"
-    else:
-        review["retry_outcome"] = "RETRY_FAILED"
-
-    original = dict(result)
-    original["moral_core_review"] = review
-    return ok, original
+    reviewed, review, _ = _owner_authority_review_response(route, messages, result, tools=tools)
+    if review:
+        reviewed = dict(reviewed)
+        reviewed["moral_core_review"] = review
+    return ok, reviewed
 
 
 def controller_resolve_local(model_name):
