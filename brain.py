@@ -63,6 +63,7 @@ from providers import CallableProviderAdapter, ProviderCapabilities, ProviderReg
 import project_context
 import context_personalization
 import dashboard as brain_dashboard
+from mobile_dashboard import start_mobile_dashboard
 import self_inspection
 import integrity_audit
 import module_manager
@@ -2122,48 +2123,97 @@ def handle_mode_command(command, messages):
     return {"ok": True, "mode": ACTIVE_MODE}
 
 
+def _build_dashboard_snapshot():
+    """Collect only read-only aggregate data shared by CLI and browser panels."""
+    memory_state = status_memory()
+    tasks = task_manager.list_tasks()
+    tools = REGISTRY.all_tools()
+    enabled_names = set()
+    for tool in tools:
+        try:
+            name = getattr(tool, "name", None)
+            if isinstance(name, str) and module_manager.is_enabled(name):
+                enabled_names.add(name)
+        except Exception:
+            continue
+    local_names = []
+    for name, process in LOCAL_SERVER_PROCESSES.items():
+        try:
+            if isinstance(name, str) and process is not None and process.poll() is None:
+                local_names.append(name)
+        except Exception:
+            continue
+    try:
+        candidates = load_candidates()
+        candidate_count = len(candidates) if isinstance(candidates, (list, tuple)) else None
+    except CandidateQueueError:
+        candidate_count = None
+    return brain_dashboard.build_dashboard_snapshot(
+        router_state=state,
+        memory_status=memory_state,
+        tasks=tasks,
+        tools=tools,
+        enabled_tool_names=enabled_names,
+        local_processes=local_names,
+        mcp_alive=mcp_bridge.mcp_is_alive(),
+        candidate_count=candidate_count,
+    )
+
+
 def handle_dashboard_command():
     """Compact, read-only dashboard for mobile CLI."""
     try:
-        memory_state = status_memory()
-        tasks = task_manager.list_tasks()
-        tools = REGISTRY.all_tools()
-        enabled_names = set()
-        for tool in tools:
-            try:
-                name = getattr(tool, "name", None)
-                if isinstance(name, str) and module_manager.is_enabled(name):
-                    enabled_names.add(name)
-            except Exception:
-                continue
-        local_names = []
-        for name, process in LOCAL_SERVER_PROCESSES.items():
-            try:
-                if isinstance(name, str) and process is not None and process.poll() is None:
-                    local_names.append(name)
-            except Exception:
-                continue
-        try:
-            candidates = load_candidates()
-            candidate_count = len(candidates) if isinstance(candidates, (list, tuple)) else None
-        except CandidateQueueError:
-            candidate_count = None
-        snapshot = brain_dashboard.build_dashboard_snapshot(
-            router_state=state,
-            memory_status=memory_state,
-            tasks=tasks,
-            tools=tools,
-            enabled_tool_names=enabled_names,
-            local_processes=local_names,
-            mcp_alive=mcp_bridge.mcp_is_alive(),
-            candidate_count=candidate_count,
-        )
+        snapshot = _build_dashboard_snapshot()
         print()
         print(brain_dashboard.render_dashboard(snapshot))
         return {"ok": True, "snapshot": snapshot}
     except Exception as error:
         print("\n⚠ Панель недоступна: " + type(error).__name__)
         return {"ok": False, "error": type(error).__name__}
+
+
+def handle_mobile_dashboard_command():
+    """Start the token-protected browser dashboard on this device only."""
+    global MOBILE_DASHBOARD_HANDLE
+    if MOBILE_DASHBOARD_HANDLE is not None:
+        if MOBILE_DASHBOARD_HANDLE.thread.is_alive():
+            print("Мобильная панель уже работает:")
+            print(MOBILE_DASHBOARD_HANDLE.url)
+            return {"ok": True, "running": True}
+        try:
+            MOBILE_DASHBOARD_HANDLE.stop()
+        except Exception:
+            pass
+        MOBILE_DASHBOARD_HANDLE = None
+
+    try:
+        MOBILE_DASHBOARD_HANDLE = start_mobile_dashboard(_build_dashboard_snapshot)
+        print("\nОткрой ссылку в браузере этого телефона:")
+        print(MOBILE_DASHBOARD_HANDLE.url)
+        print("Ссылка содержит одноразовый токен. Не пересылай её другим.")
+        print("Для остановки: панель остановить")
+        return {"ok": True, "running": True}
+    except Exception as error:
+        MOBILE_DASHBOARD_HANDLE = None
+        print("Мобильная панель недоступна: " + type(error).__name__)
+        return {"ok": False, "error": type(error).__name__}
+
+
+def handle_mobile_dashboard_stop_command():
+    """Stop the optional loopback browser dashboard."""
+    global MOBILE_DASHBOARD_HANDLE
+    if MOBILE_DASHBOARD_HANDLE is None:
+        print("Мобильная панель не запущена.")
+        return {"ok": True, "running": False}
+    try:
+        MOBILE_DASHBOARD_HANDLE.stop()
+        print("Мобильная панель остановлена.")
+        return {"ok": True, "running": False}
+    except Exception as error:
+        print("Не удалось остановить панель: " + type(error).__name__)
+        return {"ok": False, "error": type(error).__name__}
+    finally:
+        MOBILE_DASHBOARD_HANDLE = None
 
 
 def handle_status_command():
@@ -2720,6 +2770,7 @@ def show_statistics():
 # --------------------------------------------------------
 
 LOCAL_SERVER_PROCESSES = {}
+MOBILE_DASHBOARD_HANDLE = None
 
 LOCAL_SERVER_CONFIGS = {
     "qwen25_3b": {
@@ -3502,6 +3553,13 @@ def main():
     import signal
 
     def _shutdown(signum=None, frame=None):
+        global MOBILE_DASHBOARD_HANDLE
+        if MOBILE_DASHBOARD_HANDLE is not None:
+            try:
+                MOBILE_DASHBOARD_HANDLE.stop()
+            except Exception:
+                pass
+            MOBILE_DASHBOARD_HANDLE = None
         mcp_bridge.mcp_stop()
         stop_local_server()
         # Убиваем ВСЕ оставшиеся llama-server (включая те, что не в dict)
@@ -3586,6 +3644,8 @@ def main():
     print("Команды:")
     print("  статус      — состояние роутера")
     print("  панель      — единая компактная панель Brain")
+    print("  панель web — открыть защищённую мобильную панель в браузере")
+    print("  панель остановить — остановить мобильную панель")
     print("  режим <название> — общение/исследование/программирование/обучение/автономное исполнение")
     print("  облако разрешить личные данные один раз — одноразовое согласие на внешний запрос")
     print("  облако запретить — отменить ожидающее согласие")
@@ -3914,6 +3974,14 @@ def main():
 
         if command == "режим" or command.startswith("режим "):
             handle_mode_command(question, messages)
+            continue
+
+        if command in {"панель web", "dashboard web"}:
+            handle_mobile_dashboard_command()
+            continue
+
+        if command in {"панель остановить", "dashboard stop"}:
+            handle_mobile_dashboard_stop_command()
             continue
 
         if command in {"панель", "dashboard"}:
