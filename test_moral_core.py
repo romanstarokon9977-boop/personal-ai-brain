@@ -4,6 +4,15 @@ import moral_core
 
 
 class MoralCoreTests(unittest.TestCase):
+    def test_system_instruction_builder_preserves_base_and_appends_moral_core(self):
+        combined = moral_core.build_system_instruction("BASE INSTRUCTION")
+        self.assertTrue(combined.startswith("BASE INSTRUCTION\n\n"))
+        self.assertIn("МОРАЛЬНЫЙ КОДЕКС И ПРИОРИТЕТ ВЛАДЕЛЬЦА", combined)
+
+    def test_empty_base_instruction_is_rejected(self):
+        with self.assertRaises(ValueError):
+            moral_core.build_system_instruction(" ")
+
     def test_owner_authority_is_explicit(self):
         prompt = moral_core.MORAL_CORE_INSTRUCTIONS
         self.assertIn("Владелец Brain определяет цели", prompt)
