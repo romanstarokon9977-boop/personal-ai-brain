@@ -10,6 +10,15 @@ or unsupported caution must not independently veto an otherwise permitted task.
 
 - `moral_core.py` provides the persistent moral-core instruction.
 - `brain.py` appends it to the base system instruction for the active conversation.
+- `moral_core.classify_model_disagreement()` deterministically detects explicit
+  subjective veto language (for example, personal disagreement or unwillingness).
+- `brain.py` performs one bounded reconsideration on the same selected model
+  route when that specific condition is detected. The retry may still use the
+  existing tool definitions, but every requested tool passes through the normal
+  AUTO / CONFIRM / BLOCK policy and all existing validators.
+- The retry does not switch local models, change provider routing, grant new
+  permissions, or disable confirmation gates. Generic refusal wording is not
+  enough to trigger it.
 - The model is instructed to distinguish technical limitation, missing
   authorization, mandatory safety boundary, provider restriction and uncertainty.
 - The model must state what it could not do and must not claim completion without
@@ -33,18 +42,21 @@ authorization decision.
 
 ## Important limitation
 
-A system prompt is model guidance, not a cryptographic or deterministic override
-of the model provider. A provider may independently reject a request. Brain must
-report that as a provider restriction rather than disguising it as its own
-decision. This implementation does not bypass provider safeguards, create
-unrestricted shell access, or guarantee that every request can be executed.
+A system prompt and a one-shot reconsideration are not a cryptographic override
+of the model provider. The analyzer is intentionally conservative: it catches
+explicit subjective disagreement/unwillingness, not every possible refusal. A
+provider may independently reject a request, and the same model may refuse again.
+Brain must report an unresolved refusal rather than claim success. This mechanism
+does not bypass provider safeguards, create unrestricted shell access, grant new
+authority, or guarantee that every request can be executed.
 
 Local model selection remains manual. This change does not alter routing,
 fallback, model locks, local services, memory storage or privacy boundaries.
 
 ## Validation scope
 
-Tests verify that the moral-core instruction is present and that the Brain system
-prompt includes it. They do not prove that every external model will follow the
-instruction. Runtime refusal telemetry / deterministic refusal analysis is a
-separate future task and must not be represented as implemented here.
+Tests cover the moral-core instruction, deterministic disagreement markers,
+non-mutation of conversation history, one-shot same-route reconsideration for
+API and LOCAL paths, and the rule that generic refusal wording is not retried.
+These tests establish the runtime control flow, not universal compliance by every
+provider or model.
