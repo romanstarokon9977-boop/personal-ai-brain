@@ -50,9 +50,6 @@ git pull --ff-only
 ```bash
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
-
-# Проверить системный пакет криптографии для зашифрованного экспорта:
-python -c "from cryptography.hazmat.primitives.ciphers.aead import AESGCM; print('AES-GCM: OK')"
 ```
 
 Для необязательного шифрования резервных копий в Termux используется системный пакет python-cryptography; не устанавливайте cryptography через pip на Android.
@@ -114,6 +111,15 @@ mkdir -p /storage/emulated/0/Documents/AI_Brain
 Не удаляйте и не перемещайте существующий файл памяти. Перед ручными операциями сделайте резервную копию.
 
 ## 6. Зашифрованный переносимый экспорт и восстановление
+
+Эта возможность необязательна. Для неё установите системный пакет Termux
+(не используйте pip для сборки cryptography на Android):
+
+```bash
+pkg install python-cryptography
+python -c "from cryptography.hazmat.primitives.ciphers.aead import AESGCM; print('AES-GCM: OK')"
+```
+
 
 Команда `резервная копия зашифровать` создаёт файл `.pabenc` с памятью, задачами и состоянием модулей. Используется AES-256-GCM и scrypt. Парольная фраза вводится скрыто, не записывается в файл или журнал. Существующий файл экспорта не перезаписывается.
 
