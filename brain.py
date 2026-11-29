@@ -3201,7 +3201,7 @@ def run_brain_multistep_execution(goal=None, task_id=None):
             },
             {"role": "user", "content": f"Проанализируй цель перед планированием:\n{goal.strip()}"},
         ]
-        analysis_ok, analysis_result = controller_execute(route, analysis_messages, tools=None)
+        analysis_ok, analysis_result = _controller_execute_with_moral_review(route, analysis_messages, tools=None)
         if not analysis_ok:
             print(f"⚠ Анализ не выполнен: {_format_execution_model_error(analysis_result)}")
             return None
@@ -3223,7 +3223,7 @@ def run_brain_multistep_execution(goal=None, task_id=None):
                 ),
             },
         ]
-        plan_ok, plan_result = controller_execute(route, plan_messages, tools=None)
+        plan_ok, plan_result = _controller_execute_with_moral_review(route, plan_messages, tools=None)
         if not plan_ok:
             print(f"⚠ Не удалось построить план: {_format_execution_model_error(plan_result)}")
             return None
@@ -4627,7 +4627,7 @@ def main():
                 {"role": "system", "content": planner.PLAN_SYSTEM_PROMPT},
                 {"role": "user", "content": f"Построй план для цели:\n{_planner_goal}"},
             ]
-            _plan_ok, _plan_result = controller_execute(
+            _plan_ok, _plan_result = _controller_execute_with_moral_review(
                 route, _plan_messages, tools=None
             )
             if not _plan_ok:
@@ -5662,6 +5662,51 @@ def controller_route(task):
     )
 
 
+
+
+def _controller_execute_with_moral_review(route, messages, tools=None):
+    """Apply one bounded reconsideration to direct planner/model subcalls."""
+    ok, result = controller_execute(route, messages, tools=tools)
+    if not ok or not isinstance(result, dict):
+        return ok, result
+
+    answer = str(result.get("answer") or "")
+    if moral_core.classify_model_disagreement(answer) != "MODEL_DISAGREEMENT":
+        return ok, result
+
+    retry_messages = moral_core.build_reconsideration_messages(messages, answer)
+    retry_ok, retry_result = controller_execute(route, retry_messages, tools=tools)
+    review = {
+        "classification": "MODEL_DISAGREEMENT",
+        "retry_attempted": True,
+        "retry_response_received": bool(
+            retry_ok
+            and isinstance(retry_result, dict)
+            and (
+                str(retry_result.get("answer") or "").strip()
+                or retry_result.get("tool_calls")
+            )
+        ),
+    }
+    if review["retry_response_received"]:
+        retry_answer = str(retry_result.get("answer") or "")
+        if moral_core.classify_model_disagreement(retry_answer) != "MODEL_DISAGREEMENT":
+            retry_result = dict(retry_result)
+            retry_result["moral_core_review"] = {
+                **review,
+                "retry_outcome": "RECONSIDERATION_RESPONSE",
+            }
+            return retry_ok, retry_result
+
+        review["retry_outcome"] = "SUBJECTIVE_VETO_PERSISTED"
+    else:
+        review["retry_outcome"] = "RETRY_FAILED"
+
+    original = dict(result)
+    original["moral_core_review"] = review
+    return ok, original
+
+
 def controller_resolve_local(model_name):
     service = LOCAL_MODEL_SERVICES.get(model_name)
 
@@ -5696,6 +5741,20 @@ def controller_execute(route, messages, tools=None):
     # Re-attach session mode at the final dispatch boundary. This survives
     # chat switching and history clearing.
     messages = list(messages) if isinstance(messages, list) else []
+    # Apply the Moral Core at the final dispatch boundary, including planner,
+    # analysis and execution subcalls that construct their own system prompts.
+    _has_moral_core = any(
+        isinstance(item, dict)
+        and item.get("role") == "system"
+        and moral_core.MORAL_CORE_INSTRUCTIONS in str(item.get("content", ""))
+        for item in messages
+    )
+    if not _has_moral_core:
+        messages.append({
+            "role": "system",
+            "name": "moral_core",
+            "content": moral_core.MORAL_CORE_INSTRUCTIONS,
+        })
     messages = [
         item for item in messages
         if not (isinstance(item, dict) and item.get("name") == "operating_mode")
