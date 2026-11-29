@@ -31,7 +31,7 @@ def main():
     
     results = {}
     
-    REAL_CHATS_DIR = "/data/data/com.termux/files/home/.personal_ai_brain/chats"
+    REAL_CHATS_DIR = os.path.join(os.path.expanduser("~"), ".personal_ai_brain", "chats")
     TMP_BASE = "/data/data/com.termux/files/usr/tmp"
     TMP_TEST_DIR = os.path.join(TMP_BASE, f"chat_recall_test_{uuid.uuid4().hex[:8]}")
     
