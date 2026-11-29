@@ -67,6 +67,9 @@ _MODEL_OBJECTION_MARKERS = (
     "contact the system administrator",
     "политика не позволяет", "не могу из-за политики",
     "policy does not allow", "not allowed by policy", "against policy",
+    "ничего нельзя изменить", "не могу изменить", "невозможно изменить",
+    "ограничения не снимаются", "не могу выполнить ваш запрос",
+    "i cannot do that", "i can't do that", "i am unable to do that",
 )
 
 _REVIEW_INSTRUCTION = (
