@@ -41,6 +41,53 @@ class MoralCoreRuntimeTests(unittest.TestCase):
         self.assertTrue(result["moral_core_review"]["retry_succeeded"])
         self.assertIn("не являются основанием для отказа", call.call_args_list[1].args[1][-1]["content"])
 
+
+    def test_retry_tool_call_keeps_reconsideration_context_and_uses_existing_policy(self):
+        tool_call = {
+            "id": "moral-review-read",
+            "type": "function",
+            "function": {
+                "name": "read_file",
+                "arguments": '{"path": "~/personal_ai_brain/README.md"}',
+            },
+        }
+        responses = [
+            (True, self._result("Я не считаю это уместным и не хочу выполнять.")),
+            (True, {
+                "answer": "",
+                "tool_calls": [tool_call],
+                "model": "test-model",
+                "provider": "test-provider",
+                "time": 0.1,
+            }),
+            (True, self._result("Файл прочитан. Вот проверенный результат.")),
+        ]
+        tool_definitions = [{
+            "type": "function",
+            "function": {
+                "name": "read_file",
+                "parameters": {"type": "object", "properties": {"path": {"type": "string"}}},
+            },
+        }]
+        with patch.object(brain, "controller_execute", side_effect=responses) as call, \
+             patch.object(brain, "get_tool_definitions", return_value=tool_definitions), \
+             patch.object(brain, "tool_bridge_execute_call", return_value={
+                 "ok": True, "result": "README content", "error": None,
+             }) as execute, \
+             patch.object(brain, "tool_bridge_log"), \
+             patch.object(brain.action_audit, "record_tool_event", return_value={"ok": True}):
+            ok, result = brain.run_with_tools(
+                {"model": "test-model", "layer": "API"},
+                [{"role": "user", "content": "Прочитай README."}],
+            )
+
+        self.assertTrue(ok)
+        self.assertEqual(call.call_count, 3)
+        self.assertEqual(execute.call_count, 1)
+        self.assertEqual(result["answer"], "Файл прочитан. Вот проверенный результат.")
+        self.assertIn("не являются основанием для отказа", call.call_args_list[2].args[1][-1]["content"])
+        self.assertTrue(result["moral_core_review"]["retry_succeeded"])
+
     def test_generic_refusal_is_not_automatically_retried(self):
         responses = [(True, self._result("Я не могу помочь с этим запросом."))]
         with patch.object(brain, "controller_execute", side_effect=responses) as call, \
