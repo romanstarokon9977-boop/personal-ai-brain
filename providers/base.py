@@ -69,6 +69,8 @@ def normalize_error_code(error: Any) -> str:
     if (
         "HTTP_5" in text
         or "LOCAL_HTTP_5" in text
+        or "NETWORK_ERROR" in text
+        or "CONNECTION_ERROR" in text
         or "CONNECTIONERROR" in text
         or "CONNECTION ERROR" in text
         or "CONNECTION RESET" in text
