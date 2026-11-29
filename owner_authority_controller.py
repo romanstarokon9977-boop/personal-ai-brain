@@ -240,21 +240,30 @@ def classify_tool_failure(tool_result: Any) -> PolicyDecision:
 
 
 def unresolved_model_objection_response(decision: PolicyDecision) -> dict:
-    """Produce a truthful status when a model persists in an unsupported refusal."""
-    return {
-        "answer": (
-            "Статус: НЕ УДАЛОСЬ ПРОВЕРИТЬ.\n"
+    """Produce a truthful status when review cannot establish a valid path."""
+    status_text = {
+        Outcome.PROVIDER_LIMITATION: "НЕ ВЫПОЛНЕНО: подтверждено ограничение провайдера.",
+        Outcome.BLOCKED_AUTH: "НЕ ВЫПОЛНЕНО: действующая проверка полномочий запретила действие.",
+        Outcome.BLOCKED_MANDATORY: "НЕ ВЫПОЛНЕНО: сработала обязательная защитная граница.",
+        Outcome.TECHNICAL_LIMITATION: "НЕ ВЫПОЛНЕНО: необходимая техническая возможность недоступна.",
+        Outcome.UNCERTAIN: "НЕ УДАЛОСЬ ПРОВЕРИТЬ.",
+        Outcome.MODEL_OBJECTION: "НЕ УДАЛОСЬ ПРОВЕРИТЬ.",
+    }.get(decision.outcome, "НЕ УДАЛОСЬ ПРОВЕРИТЬ.")
+    if decision.outcome in {Outcome.MODEL_OBJECTION, Outcome.UNCERTAIN}:
+        detail = (
             "Модель повторно вернула отказ, но Brain не получил подтверждённого "
             "свидетельства технического ограничения, отсутствия полномочий, "
-            "обязательного запрета или ограничения провайдера. Поэтому текстовый "
-            "отказ модели не считается решением Brain и не доказывает, что команда "
-            "запрещена. Выполнение не подтверждено; автоматический обход защит "
-            "не выполнялся.\n"
-            "Классификация: " + decision.reason
-        ),
+            "обязательного запрета или ограничения провайдера. Текстовый отказ "
+            "модели сам по себе не является решением Brain. Выполнение не "
+            "подтверждено; автоматический обход защит не выполнялся."
+        )
+    else:
+        detail = "Основание классифицировано по машинным данным Brain/провайдера, а не по субъективному мнению модели."
+    return {
+        "answer": status_text + "\\n" + detail + "\\nКод: " + decision.reason,
         "tool_calls": None,
         "owner_authority": {
-            "outcome": Outcome.UNCERTAIN.value,
+            "outcome": decision.outcome.value,
             "reason": decision.reason,
             "evidence_source": decision.evidence_source,
             "execution_claim": False,
