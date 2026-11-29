@@ -115,6 +115,7 @@ jobs:
             test_lifecycle_audit \
             test_autonomy_controller \
             test_moral_core \
+            test_moral_core_runtime \
             test_git_readonly \
             test_tool_bridge_autonomy \
             test_tool_bridge_failure_guard \
