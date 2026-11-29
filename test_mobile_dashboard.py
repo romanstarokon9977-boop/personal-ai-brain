@@ -1,5 +1,8 @@
 import json
 import unittest
+from unittest import mock
+
+import brain
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
@@ -139,6 +142,39 @@ class MobileDashboardTests(unittest.TestCase):
         self.assertFalse(self.handle.thread.is_alive())
         self.assertEqual(self.handle.server.auth_token, "")
         self.assertEqual(self.handle.url, "")
+
+    def test_cli_start_is_idempotent_and_stop_clears_handle(self):
+        class FakeThread:
+            def is_alive(self):
+                return True
+
+        class FakeHandle:
+            url = "http://127.0.0.1:12345/#token=test-token"
+            thread = FakeThread()
+
+            def __init__(self):
+                self.stop_count = 0
+
+            def stop(self):
+                self.stop_count += 1
+
+        previous = brain.MOBILE_DASHBOARD_HANDLE
+        fake = FakeHandle()
+        try:
+            brain.MOBILE_DASHBOARD_HANDLE = None
+            with mock.patch.object(brain, "start_mobile_dashboard", return_value=fake) as start:
+                first = brain.handle_mobile_dashboard_command()
+                second = brain.handle_mobile_dashboard_command()
+            self.assertTrue(first["running"] and second["running"])
+            start.assert_called_once()
+            self.assertIs(brain.MOBILE_DASHBOARD_HANDLE, fake)
+
+            stopped = brain.handle_mobile_dashboard_stop_command()
+            self.assertFalse(stopped["running"])
+            self.assertEqual(fake.stop_count, 1)
+            self.assertIsNone(brain.MOBILE_DASHBOARD_HANDLE)
+        finally:
+            brain.MOBILE_DASHBOARD_HANDLE = previous
 
 
 if __name__ == "__main__":
