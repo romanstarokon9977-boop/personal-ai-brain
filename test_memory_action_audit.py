@@ -9,7 +9,7 @@ import memory.memory_core as memory_core
 
 class MemoryActionAuditTests(unittest.TestCase):
     def test_memory_store_write_is_audited_without_memory_text(self):
-        with tempfile.TemporaryDirectory() as root:
+        with tempfile.TemporaryDirectory(dir=str(Path.home())) as root:
             memory_path = Path(root) / "memory.json"
             audit_path = Path(root) / "audit.jsonl"
             with patch.object(memory_core, "MEMORY_FILE", str(memory_path)), patch(
