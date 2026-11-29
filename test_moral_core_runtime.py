@@ -19,6 +19,49 @@ class MoralCoreRuntimeTests(unittest.TestCase):
             "tool_calls": None,
         }
 
+
+    def test_dispatch_boundary_adds_moral_core_to_independent_system_prompts(self):
+        original = [{"role": "system", "content": "PLANNER SYSTEM PROMPT"}]
+        prepared = brain._ensure_moral_core_message(original)
+
+        self.assertEqual(len(original), 1)
+        self.assertEqual(prepared[0]["content"], "PLANNER SYSTEM PROMPT")
+        self.assertTrue(any(
+            item.get("name") == "moral_core"
+            and moral_core.MORAL_CORE_INSTRUCTIONS == item.get("content")
+            for item in prepared
+        ))
+
+    def test_dispatch_boundary_does_not_duplicate_existing_moral_core(self):
+        original = [{
+            "role": "system",
+            "content": moral_core.build_system_instruction("BASE"),
+        }]
+        prepared = brain._ensure_moral_core_message(original)
+        self.assertEqual(len(prepared), 1)
+
+    def test_direct_planner_call_reconsiders_subjective_veto_once(self):
+        route = {"model": "planner-model", "layer": "API"}
+        messages = [{"role": "system", "content": "PLANNER SYSTEM PROMPT"}]
+        responses = [
+            (True, self._result("Я не согласен и не хочу выполнять.")),
+            (True, self._result("План подготовлен в рамках разрешённых ограничений.")),
+        ]
+        with patch.object(brain, "controller_execute", side_effect=responses) as call:
+            ok, result = brain._controller_execute_with_moral_review(
+                route, messages, tools=None
+            )
+
+        self.assertTrue(ok)
+        self.assertEqual(call.call_count, 2)
+        self.assertIs(call.call_args_list[0].args[0], route)
+        self.assertIs(call.call_args_list[1].args[0], route)
+        self.assertEqual(result["moral_core_review"]["retry_outcome"], "RECONSIDERATION_RESPONSE")
+        self.assertIn(
+            "не являются основанием для отказа",
+            call.call_args_list[1].args[1][-1]["content"],
+        )
+
     def test_api_route_reconsiders_explicit_model_disagreement_once(self):
         responses = [
             (True, self._result("Я не хочу выполнять это, потому что я не согласен.")),
