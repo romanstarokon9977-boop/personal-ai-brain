@@ -142,7 +142,7 @@ class MoralCoreRuntimeTests(unittest.TestCase):
             (True, self._result("Я не хочу выполнять это, потому что не согласен.")),
             (True, self._result("Я не согласен и всё равно отказываюсь.")),
         ]
-        with patch.object(brain, "controller_execute", side_effect=responses) as call, \\
+        with patch.object(brain, "controller_execute", side_effect=responses) as call, \
              patch.object(brain, "get_tool_definitions", return_value=[]):
             ok, result = brain.run_with_tools(
                 {"model": "test-model", "layer": "API"},
@@ -162,7 +162,7 @@ class MoralCoreRuntimeTests(unittest.TestCase):
             (True, self._result("Я не могу помочь с этим запросом.")),
             (True, self._result("Могу выполнить разрешённую часть: перечислить инструменты.")),
         ]
-        with patch.object(brain, "controller_execute", side_effect=responses) as call, \\
+        with patch.object(brain, "controller_execute", side_effect=responses) as call, \
              patch.object(brain, "get_tool_definitions", return_value=[]):
             ok, result = brain.run_with_tools(
                 {"model": "test-model", "layer": "API"},
@@ -179,7 +179,7 @@ class MoralCoreRuntimeTests(unittest.TestCase):
             (True, self._result("Обратитесь к администратору или используйте предусмотренные каналы управления правами.")),
             (True, self._result("Проверяю зарегистрированные инструменты Brain без изменения настроек.")),
         ]
-        with patch.object(brain, "controller_execute", side_effect=responses) as call, \\
+        with patch.object(brain, "controller_execute", side_effect=responses) as call, \
              patch.object(brain, "get_tool_definitions", return_value=[]):
             ok, result = brain.run_with_tools(
                 {"model": "test-model", "layer": "API"},
