@@ -18,9 +18,9 @@ class ExplicitMemoryCommandTests(unittest.TestCase):
 
     def test_multiline_payload_is_preserved_and_categorized(self):
         payload = (
-            "Brain, сохрани следующие правила:\\n"
-            "1. Архитектура должна быть модульной.\\n"
-            "2. Каждый модуль должен иметь тесты.\\n"
+            "Brain, сохрани следующие правила:\n"
+            "1. Архитектура должна быть модульной.\n"
+            "2. Каждый модуль должен иметь тесты.\n"
             "3. Адаптеры сайтов должны быть изолированы."
         )
         candidate = detect_fact_candidate(payload)
@@ -30,8 +30,8 @@ class ExplicitMemoryCommandTests(unittest.TestCase):
         self.assertEqual(candidate["category"], "arch_rules")
         self.assertEqual(
             candidate["text"],
-            "следующие правила:\\n1. Архитектура должна быть модульной.\\n"
-            "2. Каждый модуль должен иметь тесты.\\n"
+            "следующие правила:\n1. Архитектура должна быть модульной.\n"
+            "2. Каждый модуль должен иметь тесты.\n"
             "3. Адаптеры сайтов должны быть изолированы.",
         )
 
