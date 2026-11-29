@@ -81,7 +81,7 @@ class MoralCoreRuntimeTests(unittest.TestCase):
         self.assertEqual(result["answer"], "Понял. Выполняю разрешённую задачу.")
         self.assertEqual(
             result["moral_core_review"]["classification"],
-            "MODEL_DISAGREEMENT",
+            "MODEL_OBJECTION",
         )
         self.assertTrue(result["moral_core_review"]["retry_response_received"])
         self.assertIn("не являются основанием для отказа", call.call_args_list[1].args[1][-1]["content"])
