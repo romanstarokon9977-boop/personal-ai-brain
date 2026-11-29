@@ -28,6 +28,30 @@ class GoalVerifierTests(unittest.TestCase):
         self.assertTrue(result["verified"])
         self.assertIn("READ_ONLY_FLAG_CONFIRMED", result["reasons"])
 
+    def test_self_improvement_report_rejects_unhashable_schema_values(self):
+        malformed_reports = [
+            {
+                "schema_version": 1, "status": [], "checks": {},
+                "findings": [], "mutations_performed": False,
+            },
+            {
+                "schema_version": 1, "status": "HEALTHY", "checks": {"git": []},
+                "findings": [], "mutations_performed": False,
+            },
+            {
+                "schema_version": 1, "status": "HEALTHY", "checks": {},
+                "findings": [{"code": "BAD", "severity": [], "evidence": "test"}],
+                "mutations_performed": False,
+            },
+        ]
+        for report in malformed_reports:
+            with self.subTest(report=report):
+                result = goal_verifier.verify_goal_result(
+                    "Inspect Brain", "self_improvement_report", {},
+                    {"ok": True, "result": report},
+                )
+                self.assertEqual(result["status"], "FAIL")
+
     def test_self_improvement_report_rejects_mutation_claim(self):
         report = {
             "schema_version": 1, "status": "HEALTHY", "checks": {},
