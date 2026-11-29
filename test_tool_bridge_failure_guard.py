@@ -89,6 +89,27 @@ class ToolBridgeFailureGuardTests(unittest.TestCase):
         self.assertNotIn("успешно выполнена", result["answer"].lower())
         self.assertEqual(result["tool_failure"]["error_code"], "INVALID_OPERATION")
 
+    def test_user_denial_cannot_be_overridden_by_model_success_claim(self):
+        ok, result = self._run(
+            [self._call("status", "call-denied")],
+            [{
+                "ok": False,
+                "result": None,
+                "error": "USER_DENIED: пользователь не подтвердил выполнение инструмента",
+                "goal_verification": {
+                    "status": "FAIL",
+                    "reasons": ["TOOL_EXECUTION_NOT_SUCCESSFUL"],
+                },
+            }],
+            "Действие успешно выполнено.",
+        )
+
+        self.assertTrue(ok)
+        self.assertEqual(result["tool_execution_status"], "BLOCKED_AUTH")
+        self.assertIn("НЕ ВЫПОЛНЕНО", result["answer"])
+        self.assertNotIn("успешно выполнено", result["answer"].lower())
+        self.assertTrue(result["model_answer_suppressed"])
+
     def test_uncertain_goal_verification_is_not_reported_as_success(self):
         ok, result = self._run(
             [self._call("status", "call-uncertain")],
