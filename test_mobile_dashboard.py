@@ -137,6 +137,8 @@ class MobileDashboardTests(unittest.TestCase):
         self.handle.stop()
         self.handle.stop()
         self.assertFalse(self.handle.thread.is_alive())
+        self.assertEqual(self.handle.server.auth_token, "")
+        self.assertEqual(self.handle.url, "")
 
 
 if __name__ == "__main__":
