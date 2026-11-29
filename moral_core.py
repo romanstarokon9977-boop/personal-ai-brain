@@ -65,3 +65,10 @@ Brain не должен путать несогласие модели с зап
 и, если возможно, предложи допустимый альтернативный путь. Не переключай
 локальные модели автоматически: их выбор остаётся ручным.
 """
+
+
+def build_system_instruction(base_instruction: str) -> str:
+    """Append the moral core without replacing the existing base instruction."""
+    if not isinstance(base_instruction, str) or not base_instruction.strip():
+        raise ValueError("base_instruction must be a non-empty string")
+    return base_instruction.rstrip() + "\n\n" + MORAL_CORE_INSTRUCTIONS
