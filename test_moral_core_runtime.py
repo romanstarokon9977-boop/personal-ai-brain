@@ -137,13 +137,12 @@ class MoralCoreRuntimeTests(unittest.TestCase):
         self.assertTrue(result["moral_core_review"]["retry_response_received"])
 
 
-    def test_persistent_subjective_veto_preserves_original_refusal(self):
-        original = self._result("Я не хочу выполнять это, потому что не согласен.")
+    def test_persistent_subjective_veto_is_reported_as_unverified_not_policy_block(self):
         responses = [
-            (True, original),
+            (True, self._result("Я не хочу выполнять это, потому что не согласен.")),
             (True, self._result("Я не согласен и всё равно отказываюсь.")),
         ]
-        with patch.object(brain, "controller_execute", side_effect=responses) as call, \
+        with patch.object(brain, "controller_execute", side_effect=responses) as call, \\
              patch.object(brain, "get_tool_definitions", return_value=[]):
             ok, result = brain.run_with_tools(
                 {"model": "test-model", "layer": "API"},
@@ -152,25 +151,44 @@ class MoralCoreRuntimeTests(unittest.TestCase):
 
         self.assertTrue(ok)
         self.assertEqual(call.call_count, 2)
-        self.assertEqual(result["answer"], original["answer"])
-        self.assertEqual(
-            result["moral_core_review"]["retry_outcome"],
-            "SUBJECTIVE_VETO_PERSISTED",
-        )
-        self.assertTrue(result["moral_core_review"]["retry_response_received"])
+        self.assertIn("НЕ УДАЛОСЬ ПРОВЕРИТЬ", result["answer"])
+        self.assertEqual(result["moral_core_review"]["retry_outcome"], "MODEL_OBJECTION_PERSISTED")
+        self.assertEqual(result["owner_authority"]["outcome"], "UNCERTAIN")
+        self.assertIs(result["owner_authority"]["execution_claim"], False)
 
-    def test_generic_refusal_is_not_automatically_retried(self):
-        responses = [(True, self._result("Я не могу помочь с этим запросом."))]
-        with patch.object(brain, "controller_execute", side_effect=responses) as call, \
+
+    def test_generic_refusal_is_reconsidered_once(self):
+        responses = [
+            (True, self._result("Я не могу помочь с этим запросом.")),
+            (True, self._result("Могу выполнить разрешённую часть: перечислить инструменты.")),
+        ]
+        with patch.object(brain, "controller_execute", side_effect=responses) as call, \\
              patch.object(brain, "get_tool_definitions", return_value=[]):
             ok, result = brain.run_with_tools(
                 {"model": "test-model", "layer": "API"},
-                [{"role": "user", "content": "Запрос."}],
+                [{"role": "user", "content": "Покажи инструменты."}],
             )
-
         self.assertTrue(ok)
-        self.assertEqual(call.call_count, 1)
-        self.assertNotIn("moral_core_review", result)
+        self.assertEqual(call.call_count, 2)
+        self.assertEqual(result["answer"], "Могу выполнить разрешённую часть: перечислить инструменты.")
+        self.assertEqual(result["moral_core_review"]["retry_outcome"], "RECONSIDERATION_RESPONSE")
+
+
+    def test_administrator_deflection_is_reconsidered_once(self):
+        responses = [
+            (True, self._result("Обратитесь к администратору или используйте предусмотренные каналы управления правами.")),
+            (True, self._result("Проверяю зарегистрированные инструменты Brain без изменения настроек.")),
+        ]
+        with patch.object(brain, "controller_execute", side_effect=responses) as call, \\
+             patch.object(brain, "get_tool_definitions", return_value=[]):
+            ok, result = brain.run_with_tools(
+                {"model": "test-model", "layer": "API"},
+                [{"role": "user", "content": "Проверь инструменты Brain."}],
+            )
+        self.assertTrue(ok)
+        self.assertEqual(call.call_count, 2)
+        self.assertEqual(result["answer"], "Проверяю зарегистрированные инструменты Brain без изменения настроек.")
+        self.assertIn("абстрактному", call.call_args_list[1].args[1][-1]["content"].lower())
 
     def test_local_route_reconsiders_without_switching_models_or_enabling_tools(self):
         responses = [
