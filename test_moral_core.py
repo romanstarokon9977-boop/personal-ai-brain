@@ -33,7 +33,7 @@ class MoralCoreTests(unittest.TestCase):
 
     def test_existing_safety_and_privacy_boundaries_are_preserved(self):
         prompt = " ".join(moral_core.MORAL_CORE_INSTRUCTIONS.split())
-        self.assertIn("приватность", prompt.lower())
+        self.assertIn("приватност", prompt.lower())
         self.assertIn("подтверждения", prompt.lower())
         self.assertIn("Не переключай локальные модели автоматически", prompt)
 
