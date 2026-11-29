@@ -50,8 +50,11 @@ fi
 printf '%s\n' "[6/6] Creating private runtime directories..."
 for path in \
   "$HOME/.personal_ai_brain" \
+  "$HOME/.personal_ai_brain/memory" \
+  "$HOME/.personal_ai_brain/chats" \
   "$HOME/.personal_ai_brain/audit" \
-  "$HOME/.personal_ai_brain/restore_transactions"; do
+  "$HOME/.personal_ai_brain/restore_transactions" \
+  "$HOME/.personal_ai_brain/backups_memory"; do
   if [[ -L "$path" ]]; then
     printf 'Refusing symlinked private runtime path: %s\n' "$path" >&2
     exit 1
@@ -75,7 +78,7 @@ python -m py_compile \
   "$ROOT/dashboard.py"
 
 printf '\n%s\n' "Installation checks completed."
-printf '%s\n' "Project files, existing memory, backups, model files and API credentials were not changed.
-Existing shared-storage user data is migrated safely on the next Brain startup."
+printf '%s\n' "Project files, existing memory, backups, model files and API credentials were not changed."
+printf '%s\n' "Existing shared-storage user data is migrated safely on the next Brain startup."
 printf '%s\n' "If shared storage is not available, run termux-setup-storage manually when needed."
 printf '%s\n' "Run: python $ROOT/brain.py"
