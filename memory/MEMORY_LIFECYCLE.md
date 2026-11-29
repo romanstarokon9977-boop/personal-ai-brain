@@ -2,7 +2,7 @@
 
 ## Storage compatibility
 
-The canonical runtime memory file remains `/storage/emulated/0/Documents/AI_Brain/brain_memory.json`.
+The canonical runtime memory file is `~/.personal_ai_brain/memory/brain_memory.json`, inside Termux private app storage. The startup migration copies legacy shared-storage data, verifies the private copy byte-for-byte, and only then removes the shared copy. Conflicts, symlinks, and non-regular files stop startup without overwriting either side. The legacy shared folder is reserved for explicit exports.
 The JSON envelope remains version 2 (`{"version": 2, "entries": [...]}`); lifecycle fields are additive and legacy readers can ignore them. Legacy entries are classified lazily when updated. Reading the store does not trigger a migration or write.
 
 ## 2.4 Retention classes
