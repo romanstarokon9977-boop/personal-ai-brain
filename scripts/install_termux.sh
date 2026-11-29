@@ -57,10 +57,16 @@ for path in \
     exit 1
   fi
 done
-mkdir -p "$HOME/.personal_ai_brain/audit" "$HOME/.personal_ai_brain/restore_transactions"
+mkdir -p \
+  "$HOME/.personal_ai_brain/memory" \
+  "$HOME/.personal_ai_brain/chats" \
+  "$HOME/.personal_ai_brain/audit" \
+  "$HOME/.personal_ai_brain/restore_transactions" \
+  "$HOME/.personal_ai_brain/backups_memory"
 chmod 700 "$HOME/.personal_ai_brain"
-chmod 700 "$HOME/.personal_ai_brain/audit"
-chmod 700 "$HOME/.personal_ai_brain/restore_transactions"
+for path in "$HOME/.personal_ai_brain"/*; do
+  [[ -d "$path" ]] && chmod 700 "$path"
+done
 
 python -m py_compile \
   "$ROOT/brain.py" \
@@ -69,6 +75,7 @@ python -m py_compile \
   "$ROOT/dashboard.py"
 
 printf '\n%s\n' "Installation checks completed."
-printf '%s\n' "Project files, memory, backups, model files and API credentials were not changed."
+printf '%s\n' "Project files, existing memory, backups, model files and API credentials were not changed.
+Existing shared-storage user data is migrated safely on the next Brain startup."
 printf '%s\n' "If shared storage is not available, run termux-setup-storage manually when needed."
 printf '%s\n' "Run: python $ROOT/brain.py"
