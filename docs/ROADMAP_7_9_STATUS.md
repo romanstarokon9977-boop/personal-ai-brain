@@ -1,6 +1,6 @@
 # Roadmap audit — sections 7–9
 
-Audit baseline: `main` commit `d903e6cccfc8717ba6f89963e6252b2ad21b54b6`  
+Audit baseline: `main` commit `d1624989a9d88cd87c0f1efd84f0f013b2df9e0c`  
 Audit date: 2026-11-28  
 Target runtime: POCO F6 / Android / Termux
 
@@ -34,7 +34,7 @@ This register reflects the current mainline implementation, not the original sta
 | 9.2 Portability | PR #110: encrypted bundle for memory, tasks and optional module state; authenticated verify and staging decrypt | Core data export integrated | Settings/history completeness, path remapping, migration and second-device import/restore |
 | 9.3 Local/cloud intelligence | Existing LOCAL/API/Gemini/llama.cpp routes; PR #105/#115 privacy gates and explicit one-request consent | Guarded routing integrated | Explicit task/privacy/cost/latency policy; local model tool-calling remains disabled, so local chat is not a fully offline agent |
 | 9.4 Provider independence | PR #116: typed adapter registry, normalized error taxonomy and controller-level routing through adapters | Adapter foundation integrated | Expand provider conformance and real-provider failure tests; external service reliability remains outside repository CI |
-| 9.5 Standalone product | README, install guide, privacy/recovery documentation, CI and device acceptance script proposed in PR #118 | Installer candidate under review | Merge only after all PR checks pass; then run clean install, upgrade, restart, backup/restore and acceptance suite on POCO F6 |
+| 9.5 Standalone product | PR #118 merged: README, install guide, installer, diagnostics, safe-removal guide and device acceptance script integrated | Mainline installation/diagnostics path integrated; POCO F6 acceptance passed after PR #121 | Repeat acceptance on current #122 head; complete clean-install, upgrade, restart and recovery drills on POCO F6 |
 
 ## Mainline integration map
 
@@ -60,13 +60,13 @@ Superseded historical branches must not be merged: #91–#97, #101–#103. PR #1
 
 ## Remaining release sequence
 
-1. Complete PR #118 review and require both the Termux-script workflow and the full Python 3.11/3.14 CI matrix to pass on its final head.
-2. Merge only after explicit user authorization.
-3. Pull the approved `main` commit on POCO F6 and run installer/diagnostics without touching the canonical memory or existing backups.
-4. Run the full on-device acceptance suite and the targeted privacy, audit, backup, restore, task, mode and provider checks.
-5. Perform backup/tamper/wrong-password/interrupted-restore drills using test data and verify rollback before testing any real data.
-6. Review every warning, especially Android shared-storage exposure of the canonical memory file and the unavailable embedding service if port 8090 is not running.
-7. Update this register with exact commit, CI run IDs, device results and any remaining blockers. Do not mark the product release-ready while any critical gate is unverified.
+1. Run `python scripts/device_acceptance.py --require-main` on POCO F6 at current `main` commit `d1624989a9d88cd87c0f1efd84f0f013b2df9e0c`; review every warning and failure.
+2. Complete clean-install, upgrade, restart and interrupted-startup/recovery drills using a safe test setup that does not overwrite live memory or backups.
+3. Exercise encrypted backup verification, wrong-password rejection, tamper detection and interrupted restore/rollback with synthetic test data.
+4. Complete targeted device checks for memory lifecycle, audit journal, task/mode permissions and provider failure handling.
+5. Establish and verify the trusted code/config integrity baseline; `CODE_BASELINE_NOT_CONFIGURED` remains an explicit warning until a baseline is configured and checked.
+6. Test the optional embedding service separately on port 8090; stopped optional services are warnings, not evidence of failure in chat inference.
+7. Update this register with exact commit, CI evidence, device results and remaining blockers. Do not mark the product release-ready while any critical gate is unverified.
 
 ## Acceptance and safety rules
 
@@ -75,6 +75,6 @@ Superseded historical branches must not be merged: #91–#97, #101–#103. PR #1
 - Module manifest validation does not execute entrypoints or grant permissions.
 - Operating modes do not bypass the existing authorization/confirmation policy.
 - Encrypted restore must not overwrite live stores without a separate reviewed transaction and explicit confirmation.
-- The pre-migration canonical memory path under Android shared storage was not equivalent to Termux-private storage. The private-runtime migration candidate now moves active stores into `~/.personal_ai_brain`; PR CI and POCO F6 acceptance must prove that no legacy shared copies remain before this privacy gate can be closed.
+- The pre-migration canonical memory path under Android shared storage was not equivalent to Termux-private storage. PR #121 moved active stores into `~/.personal_ai_brain`; POCO F6 acceptance after that migration reported private memory storage and no known legacy shared stores. Repeat the check at the current release candidate and retain the rule that no private memory, prompts, credentials or logs enter GitHub.
 - CI is necessary but does not replace runtime, backup, recovery and privacy acceptance on POCO F6.
 - Report verified facts, warnings and unverified assumptions separately.

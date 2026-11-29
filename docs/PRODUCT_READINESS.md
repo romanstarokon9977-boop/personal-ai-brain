@@ -1,6 +1,6 @@
 # Personal AI Brain — Product Readiness Register
 
-Baseline audited: `main` at `d903e6cccfc8717ba6f89963e6252b2ad21b54b6`  
+Baseline audited: `main` at `d1624989a9d88cd87c0f1efd84f0f013b2df9e0c`  
 Audit date: 2026-11-28  
 Target runtime: Android / Termux on POCO F6; CI matrix: Python 3.11 and 3.14.
 
@@ -32,18 +32,18 @@ This register separates code that is present and covered by repository tests fro
 ## Critical release gates
 
 ### G1 — Reproducible installation and startup
-- **Documentation and dependency manifest added in the current candidate:** `README.md`, `docs/TERMUX_INSTALL.md` and `requirements.txt` now describe the Termux prerequisites, setup and launch path.
-- A mainline installer, diagnostics script, safe-removal guide and on-device acceptance script are proposed in PR #118. These changes are not merged; final CI checks and POCO F6 device acceptance remain release gates.
-- Clean installation, upgrade, restart and recovery still require a device acceptance run on POCO F6.
+- `README.md`, `docs/TERMUX_INSTALL.md` and `requirements.txt` document the Termux setup path.
+- PR #118 is merged. The mainline includes `scripts/install_termux.sh`, `scripts/doctor_termux.sh`, `scripts/device_acceptance.py` and the safe-removal guide `docs/UNINSTALL.md`.
+- Device acceptance passed on POCO F6 after the private-storage migration in PR #121. A full clean-install, upgrade, restart and recovery drill remains outstanding; rerun acceptance on the current `main` head before release.
 - Verify fresh install, upgrade, restart and recovery without relying on hidden local state.
 - Verify model files and local llama.cpp binary prerequisites with actionable diagnostics.
 - Confirm startup does not silently start unwanted services or overwrite user data.
 
 ### G2 — Memory durability and privacy
-- **Private Termux storage migration is under review in PR candidate:** memory, candidate queue, chats, tasks and module state are being moved from shared/project storage into `~/.personal_ai_brain/`. The startup migrator verifies copies before removing legacy shared copies and fails closed on conflicts or symlinks. CI and POCO F6 migration/recovery evidence are still required; do not mark this gate complete yet.
+- **Private Termux storage migration is integrated in PR #121:** memory, candidate queue, chats, tasks and module state are stored under `~/.personal_ai_brain/`. The migrator verifies copies before removing legacy copies and fails closed on conflicts, symlinks and unsafe file types. POCO F6 device acceptance after the migration passed, including private memory location/permissions and absence of known legacy shared stores. Full interrupted-migration and recovery drills remain outstanding.
 - Exercise save, recall, update, archive, delete, backup and restore using temporary synthetic stores.
 - Prove that backup restoration preserves record IDs, provenance and active/archive states.
-- **External model privacy gate implemented in this candidate:** dynamic memory, prior chat recall and user-authored skill descriptors are loaded/appended only for an explicit LOCAL route. A second boundary at `controller_execute()` strips these blocks whenever a route is non-local. A failed LOCAL route cannot silently fall back to API/Gemini; only another LOCAL route may be retried, and any AUTO cloud lock selected during route discovery is cleared. Unknown and external routes fail closed and receive a non-sensitive notice that private context is unavailable. The local semantic preview is a CLI operation and does not return memory text to a remote model.
+- **External model privacy guardrails are integrated:** dynamic memory, prior-chat recall and user-authored skill descriptors are included only for an explicit LOCAL route. A second boundary at `controller_execute()` strips these blocks for non-local routes. A failed LOCAL route does not silently fall back to API/Gemini. The local semantic preview is a CLI operation and does not return memory text to a remote model.
 - The active request and ordinary in-session conversation history are still part of the request when an external model is selected. This gate protects the separate persisted memory, cross-chat recall and user-authored skill context; it cannot prevent the user from submitting content to a chosen provider.
 - Verify memory and prompts are never sent to embedding services outside loopback.
 - Verify logs and diagnostics do not expose API keys, personal memory content or other secrets.
@@ -79,13 +79,13 @@ This register separates code that is present and covered by repository tests fro
 
 ## CI baseline
 
-At the audited main commit:
-- GitHub Actions run #784 for commit `2d924da3de0a0b3c408e0b197014c89591c68738` completed with conclusion `success`.
+At the audited main commit `d1624989a9d88cd87c0f1efd84f0f013b2df9e0c`:
+- PR #122 (`Fix slow local Qwen3 context preparation`) passed its Python 3.11/3.14 CI matrix; the reported full suite contained 792 tests with 3 skipped.
 - Workflow: `.github/workflows/python-ci.yml`.
-- CI compiles the enumerated project/test modules, runs isolated unittest modules and runs `python -m unittest discover -v`.
-- CI tests Python 3.11 and 3.14 with a dummy OpenRouter key; it does not validate real API credentials, network availability, local GGUF files or Android process behavior.
+- CI compiles enumerated project/test modules, runs isolated unittest modules and runs full unittest discovery.
+- CI uses a dummy OpenRouter key; it does not validate real API credentials, network availability, local GGUF files or Android process behavior.
 
-A green CI run is necessary, not sufficient, for release.
+A green CI run is necessary, not sufficient, for release. The latest full device-acceptance run recorded in this audit was after PR #121; repeat it on the current #122 main head.
 
 The privacy-safe CLI dashboard PR #117 was merged into main at `d903e6cccfc8717ba6f89963e6252b2ad21b54b6`. Its pull-request CI run #1272 completed successfully. This confirms repository tests for that PR, not device acceptance.
 
