@@ -34,7 +34,7 @@ class MoralCoreTests(unittest.TestCase):
 
     def test_owner_scope_distinguishes_brain_from_external_systems(self):
         prompt = " ".join(moral_core.MORAL_CORE_INSTRUCTIONS.split())
-        self.assertIn("к самому Brain", prompt)
+        self.assertIn("самого Brain", prompt)
         self.assertIn("к внешней системе", prompt)
         self.assertIn("не перенаправляй владельца", prompt)
         self.assertIn("не дают права на чужой ресурс", prompt)
