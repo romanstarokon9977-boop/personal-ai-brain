@@ -19,6 +19,14 @@ if sys.version_info < (3, 11):
     raise SystemExit("Personal AI Brain requires Python 3.11 or newer.")
 print("Python", sys.version.split()[0], "OK")
 PY
+node - <<'JS'
+const major = Number(process.versions.node.split(".")[0]);
+if (!Number.isInteger(major) || major < 20) {
+  console.error("Personal AI Brain MCP filesystem server requires Node.js 20 or newer.");
+  process.exit(1);
+}
+console.log("Node.js", process.versions.node, "OK");
+JS
 
 printf '%s\n' "[3/6] Installing core Python dependencies..."
 python -m pip install --disable-pip-version-check -r "$ROOT/requirements.txt"
