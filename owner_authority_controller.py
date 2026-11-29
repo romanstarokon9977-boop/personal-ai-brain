@@ -261,7 +261,7 @@ def unresolved_model_objection_response(decision: PolicyDecision) -> dict:
     else:
         detail = "Основание классифицировано по машинным данным Brain/провайдера, а не по субъективному мнению модели."
     return {
-        "answer": status_text + "\\n" + detail + "\\nКод: " + decision.reason,
+        "answer": status_text + "\n" + detail + "\\nКод: " + decision.reason,
         "tool_calls": None,
         "owner_authority": {
             "outcome": decision.outcome.value,
