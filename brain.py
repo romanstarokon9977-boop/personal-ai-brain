@@ -62,6 +62,7 @@ import privacy_policy
 from providers import CallableProviderAdapter, ProviderCapabilities, ProviderRegistry, normalize_error_code
 import project_context
 import context_personalization
+import dashboard as brain_dashboard
 import self_inspection
 import integrity_audit
 import module_manager
@@ -2121,6 +2122,43 @@ def handle_mode_command(command, messages):
     return {"ok": True, "mode": ACTIVE_MODE}
 
 
+def handle_dashboard_command():
+    """Compact, read-only dashboard for mobile CLI."""
+    try:
+        memory_state = status_memory()
+        tasks = task_manager.list_tasks()
+        tools = REGISTRY.all_tools()
+        enabled_names = {
+            tool.name for tool in tools
+            if isinstance(getattr(tool, "name", None), str)
+            and module_manager.is_enabled(tool.name)
+        }
+        local_names = [
+            name for name, process in LOCAL_SERVER_PROCESSES.items()
+            if isinstance(name, str) and process is not None and process.poll() is None
+        ]
+        try:
+            candidate_count = len(load_candidates())
+        except CandidateQueueError:
+            candidate_count = None
+        snapshot = brain_dashboard.build_dashboard_snapshot(
+            router_state=state,
+            memory_status=memory_state,
+            tasks=tasks,
+            tools=tools,
+            enabled_tool_names=enabled_names,
+            local_processes=local_names,
+            mcp_alive=mcp_bridge.mcp_is_alive(),
+            candidate_count=candidate_count,
+        )
+        print()
+        print(brain_dashboard.render_dashboard(snapshot))
+        return {"ok": True, "snapshot": snapshot}
+    except Exception as error:
+        print("\n⚠ Панель недоступна: " + type(error).__name__)
+        return {"ok": False, "error": type(error).__name__}
+
+
 def handle_status_command():
     """Обработчик команды «статус»/«status». Выводит состояние Brain."""
     show_status()
@@ -3539,7 +3577,8 @@ def main():
     print()
 
     print("Команды:")
-    print("  статус      — состояние")
+    print("  статус      — состояние роутера")
+    print("  панель      — единая компактная панель Brain")
     print("  режим <название> — общение/исследование/программирование/обучение/автономное исполнение")
     print("  облако разрешить личные данные один раз — одноразовое согласие на внешний запрос")
     print("  облако запретить — отменить ожидающее согласие")
@@ -3868,6 +3907,10 @@ def main():
 
         if command == "режим" or command.startswith("режим "):
             handle_mode_command(question, messages)
+            continue
+
+        if command in {"панель", "dashboard"}:
+            handle_dashboard_command()
             continue
 
         if command in {
