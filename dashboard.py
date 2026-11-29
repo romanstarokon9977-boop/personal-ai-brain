@@ -20,6 +20,12 @@ def _safe_count(value, default=0):
     return min(max(value, 0), _MAX_COUNT)
 
 
+def _optional_count(value):
+    if type(value) is not int or value < 0:
+        return None
+    return min(value, _MAX_COUNT)
+
+
 def _safe_label(value, fallback):
     if not isinstance(value, str):
         return fallback
@@ -95,7 +101,7 @@ def _sanitize_snapshot(snapshot):
         "successes": _safe_count(snapshot.get("successes")),
         "failures": _safe_count(snapshot.get("failures")),
         "free_models": _safe_count(snapshot.get("free_models")),
-        "memory_total": _safe_count(snapshot.get("memory_total")),
+        "memory_total": _optional_count(snapshot.get("memory_total")),
         "memory_categories": safe_categories,
         "task_total": _safe_count(snapshot.get("task_total")),
         "task_statuses": {key: _safe_count(statuses.get(key)) for key in _TASK_STATUSES},
@@ -185,7 +191,7 @@ def build_dashboard_snapshot(
         "successes": _safe_count(router_state.get("successful_requests")),
         "failures": _safe_count(router_state.get("failed_requests")),
         "free_models": _safe_count(free_model_count),
-        "memory_total": _safe_count(memory_status.get("total")),
+        "memory_total": _optional_count(memory_status.get("total")),
         "memory_categories": safe_categories,
         "task_total": valid_task_count,
         "task_statuses": task_statuses,
@@ -232,7 +238,7 @@ def render_dashboard(snapshot: dict) -> str:
         ),
         f"Free-моделей: {safe['free_models']}",
         (
-            f"Память: {safe['memory_total']} записей"
+            f"Память: {safe['memory_total'] if safe['memory_total'] is not None else 'н/д'} записей"
             f" · {category_text}"
         ),
         (
