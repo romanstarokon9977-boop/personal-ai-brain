@@ -139,12 +139,25 @@ class PrivateRuntimeStorageMigrationTests(unittest.TestCase):
     def test_hardlinked_shared_source_is_rejected(self):
         source = self.legacy / "brain_memory.json"
         source.write_text('{"version":2,"entries":[]}', encoding="utf-8")
-        alias = self.root / "shared_alias.json"
-        os.link(source, alias)
-        with self.assertRaisesRegex(runtime_storage.RuntimeStorageError, "RUNTIME_FILE_HARDLINK_UNSAFE"):
-            self.migrate()
+        original_lstat = pathlib.Path.lstat
+
+        def report_hardlink(path):
+            info = original_lstat(path)
+            if path == source:
+                simulated = mock.Mock()
+                simulated.st_mode = info.st_mode
+                simulated.st_nlink = 2
+                simulated.st_dev = info.st_dev
+                simulated.st_ino = info.st_ino
+                return simulated
+            return info
+
+        # Termux's Python build may omit os.link(); simulate the filesystem
+        # metadata while exercising the same production hardlink guard.
+        with mock.patch.object(pathlib.Path, "lstat", autospec=True, side_effect=report_hardlink):
+            with self.assertRaisesRegex(runtime_storage.RuntimeStorageError, "RUNTIME_FILE_HARDLINK_UNSAFE"):
+                self.migrate()
         self.assertTrue(source.is_file())
-        self.assertTrue(alias.is_file())
 
     def test_chat_target_parent_symlink_is_rejected(self):
         source = self.legacy / "chats" / "escape" / "chat.json"
