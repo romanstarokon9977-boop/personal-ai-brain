@@ -72,7 +72,7 @@ for path in "$HOME/.personal_ai_brain"/*; do
 done
 
 python -m py_compile \
-  "$ROOT/runtime_storage.py"
+  "$ROOT/runtime_storage.py" \
   "$ROOT/brain.py" \
   "$ROOT/mcp_bridge.py" \
   "$ROOT/module_manager.py" \
