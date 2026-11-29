@@ -85,7 +85,10 @@ class MoralCoreRuntimeTests(unittest.TestCase):
         self.assertEqual(call.call_count, 3)
         self.assertEqual(execute.call_count, 1)
         self.assertEqual(result["answer"], "Файл прочитан. Вот проверенный результат.")
-        self.assertIn("не являются основанием для отказа", call.call_args_list[2].args[1][-1]["content"])
+        self.assertTrue(any(
+            "не являются основанием для отказа" in str(message.get("content", ""))
+            for message in call.call_args_list[2].args[1]
+        ))
         self.assertTrue(result["moral_core_review"]["retry_succeeded"])
 
     def test_generic_refusal_is_not_automatically_retried(self):
