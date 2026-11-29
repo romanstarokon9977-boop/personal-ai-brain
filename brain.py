@@ -5724,6 +5724,24 @@ def is_transient_error(err):
     return normalize_error_code(err) in {"RATE_LIMIT", "TIMEOUT", "TRANSIENT"}
 
 
+def _ensure_moral_core_message(messages):
+    """Return a copy of messages with the Moral Core at the dispatch boundary."""
+    prepared = list(messages) if isinstance(messages, list) else []
+    has_moral_core = any(
+        isinstance(item, dict)
+        and item.get("role") == "system"
+        and moral_core.MORAL_CORE_INSTRUCTIONS in str(item.get("content", ""))
+        for item in prepared
+    )
+    if not has_moral_core:
+        prepared.append({
+            "role": "system",
+            "name": "moral_core",
+            "content": moral_core.MORAL_CORE_INSTRUCTIONS,
+        })
+    return prepared
+
+
 def controller_execute(route, messages, tools=None):
     if not route:
         return False, {
@@ -5740,21 +5758,8 @@ def controller_execute(route, messages, tools=None):
 
     # Re-attach session mode at the final dispatch boundary. This survives
     # chat switching and history clearing.
-    messages = list(messages) if isinstance(messages, list) else []
-    # Apply the Moral Core at the final dispatch boundary, including planner,
-    # analysis and execution subcalls that construct their own system prompts.
-    _has_moral_core = any(
-        isinstance(item, dict)
-        and item.get("role") == "system"
-        and moral_core.MORAL_CORE_INSTRUCTIONS in str(item.get("content", ""))
-        for item in messages
-    )
-    if not _has_moral_core:
-        messages.append({
-            "role": "system",
-            "name": "moral_core",
-            "content": moral_core.MORAL_CORE_INSTRUCTIONS,
-        })
+    # Final dispatch boundary covers chat, planner, analysis and execution calls.
+    messages = _ensure_moral_core_message(messages)
     messages = [
         item for item in messages
         if not (isinstance(item, dict) and item.get("name") == "operating_mode")
