@@ -97,6 +97,10 @@ def main() -> int:
         "PASS" if importlib.util.find_spec("requests") else "FAIL",
     ))
     failures.append(report(
+        "MCP filesystem package",
+        "PASS" if (ROOT / "mcp_servers/filesystem/node_modules/@modelcontextprotocol/server-filesystem/dist/index.js").is_file() else "FAIL",
+    ))
+    failures.append(report(
         "cryptography",
         "PASS" if importlib.util.find_spec("cryptography") else "WARN",
         "optional encrypted backup support",
