@@ -75,6 +75,6 @@ Superseded historical branches must not be merged: #91–#97, #101–#103. PR #1
 - Module manifest validation does not execute entrypoints or grant permissions.
 - Operating modes do not bypass the existing authorization/confirmation policy.
 - Encrypted restore must not overwrite live stores without a separate reviewed transaction and explicit confirmation.
-- The configured canonical memory path under Android shared storage is not equivalent to Termux-private storage; apps with broad or user-granted storage access may read it.
+- The pre-migration canonical memory path under Android shared storage was not equivalent to Termux-private storage. The private-runtime migration candidate now moves active stores into `~/.personal_ai_brain`; PR CI and POCO F6 acceptance must prove that no legacy shared copies remain before this privacy gate can be closed.
 - CI is necessary but does not replace runtime, backup, recovery and privacy acceptance on POCO F6.
 - Report verified facts, warnings and unverified assumptions separately.

@@ -37,7 +37,7 @@ from memory.backup_restore import (create_snapshot, verify_snapshot, restore_sna
                                    MemoryBackupError)
 
 
-MEMORY_FILE = "/storage/emulated/0/Documents/AI_Brain/brain_memory.json"
+MEMORY_FILE = os.path.join(os.path.expanduser("~"), ".personal_ai_brain", "memory", "brain_memory.json")
 
 
 class MemoryReadError(Exception):

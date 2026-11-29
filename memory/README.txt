@@ -3,7 +3,7 @@
 ============================================================
 
 Расположение канонического runtime-хранилища:
-/storage/emulated/0/Documents/AI_Brain/brain_memory.json
+~/.personal_ai_brain/memory/brain_memory.json
 
 Подробные правила жизненного цикла:
 memory/MEMORY_LIFECYCLE.md
@@ -28,9 +28,9 @@ JSON (человеко-читаемый)
 память очистить        — очистить (с подтверждением)
 
 Работа с файлом вручную:
-cat   ~/personal_ai_brain/memory/memory.json
-nano  ~/personal_ai_brain/memory/memory.json
-cp    ~/personal_ai_brain/memory/memory.json ~/backup_memory.json
+cat   ~/.personal_ai_brain/memory/brain_memory.json
+nano  ~/.personal_ai_brain/memory/brain_memory.json
+cp    ~/.personal_ai_brain/memory/brain_memory.json ~/backup_memory.json
 
 ============================================================
 Версия: 1.0

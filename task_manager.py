@@ -20,7 +20,7 @@ SCHEMA_VERSION = 1
 TASK_STATUSES = {"pending", "active", "completed", "interrupted"}
 TASK_PRIORITIES = {"low", "normal", "high", "critical"}
 _PRIORITY_ORDER = {"critical": 0, "high": 1, "normal": 2, "low": 3}
-DEFAULT_STORE = Path(__file__).resolve().with_name("tasks.json")
+DEFAULT_STORE = Path.home() / ".personal_ai_brain" / "tasks.json"
 
 
 def _record_task_write_audit(action_name: str, outcome: str, error_code: Optional[str] = None) -> None:

@@ -40,6 +40,7 @@ This register separates code that is present and covered by repository tests fro
 - Confirm startup does not silently start unwanted services or overwrite user data.
 
 ### G2 — Memory durability and privacy
+- **Private Termux storage migration is under review in PR candidate:** memory, candidate queue, chats, tasks and module state are being moved from shared/project storage into `~/.personal_ai_brain/`. The startup migrator verifies copies before removing legacy shared copies and fails closed on conflicts or symlinks. CI and POCO F6 migration/recovery evidence are still required; do not mark this gate complete yet.
 - Exercise save, recall, update, archive, delete, backup and restore using temporary synthetic stores.
 - Prove that backup restoration preserves record IDs, provenance and active/archive states.
 - **External model privacy gate implemented in this candidate:** dynamic memory, prior chat recall and user-authored skill descriptors are loaded/appended only for an explicit LOCAL route. A second boundary at `controller_execute()` strips these blocks whenever a route is non-local. A failed LOCAL route cannot silently fall back to API/Gemini; only another LOCAL route may be retried, and any AUTO cloud lock selected during route discovery is cleared. Unknown and external routes fail closed and receive a non-sensitive notice that private context is unavailable. The local semantic preview is a CLI operation and does not return memory text to a remote model.

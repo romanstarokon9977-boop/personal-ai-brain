@@ -14,8 +14,9 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-MEMORY_FILE = pathlib.Path("/storage/emulated/0/Documents/AI_Brain/brain_memory.json")
 RUNTIME_ROOT = pathlib.Path.home() / ".personal_ai_brain"
+MEMORY_FILE = RUNTIME_ROOT / "memory" / "brain_memory.json"
+LEGACY_SHARED_ROOT = pathlib.Path("/storage/emulated/0/Documents/AI_Brain")
 
 
 def report(label: str, status: str, detail: str = "") -> bool:
@@ -120,18 +121,30 @@ def main() -> int:
         else:
             failures.append(report(name + " directory", "WARN", "not created"))
 
-    if MEMORY_FILE.is_file():
+    if MEMORY_FILE.is_file() and not MEMORY_FILE.is_symlink():
+        mode = stat.S_IMODE(MEMORY_FILE.stat().st_mode)
         failures.append(report(
-            "canonical memory file",
-            "PASS" if os.access(MEMORY_FILE, os.R_OK) else "FAIL",
+            "private canonical memory file",
+            "PASS" if os.access(MEMORY_FILE, os.R_OK) and mode & 0o077 == 0 else "FAIL",
+            oct(mode),
         ))
-        failures.append(report(
-            "memory storage isolation",
-            "WARN",
-            "Android shared storage; other apps with broad or user-granted access may read it",
-        ))
+        failures.append(report("memory storage isolation", "PASS", "stored under Termux private home"))
     else:
-        failures.append(report("canonical memory file", "WARN", "not found at configured Android path"))
+        failures.append(report("private canonical memory file", "WARN", "not created yet"))
+
+    legacy_sensitive = (
+        LEGACY_SHARED_ROOT / "brain_memory.json",
+        LEGACY_SHARED_ROOT / "brain_memory_candidates.json",
+        LEGACY_SHARED_ROOT / "chats",
+        ROOT / "tasks.json",
+        ROOT / "module_state.json",
+    )
+    legacy_remaining = any(path.exists() or path.is_symlink() for path in legacy_sensitive)
+    failures.append(report(
+        "shared-storage data migration",
+        "FAIL" if legacy_remaining else "PASS",
+        "legacy user data remains in shared storage" if legacy_remaining else "no legacy user stores found",
+    ))
 
     for port in (8085, 8088, 8090):
         probe = socket.socket()

@@ -3,7 +3,7 @@
 The `memory_audit` native tool reports aggregate lifecycle metadata for the
 canonical runtime store at:
 
-`/storage/emulated/0/Documents/AI_Brain/brain_memory.json`
+`~/.personal_ai_brain/memory/brain_memory.json`
 
 ## Security boundary
 

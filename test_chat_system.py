@@ -24,7 +24,7 @@ def main():
     results = {}
     
     # --- РЕАЛЬНЫЙ путь (для guard) ---
-    REAL_CHATS_DIR = "/storage/emulated/0/Documents/AI_Brain/chats"
+    REAL_CHATS_DIR = os.path.join(os.path.expanduser("~"), ".personal_ai_brain", "chats")
     
     # --- ВРЕМЕННЫЙ путь для теста ---
     TMP_BASE = "/data/data/com.termux/files/usr/tmp"

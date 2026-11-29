@@ -41,6 +41,23 @@ import time
 from contextvars import ContextVar
 import json
 
+# Establish the private Termux data boundary before importing modules that
+# bind persistent-store paths. Migration is idempotent and fails closed.
+if os.environ.get("PREFIX", "").endswith("/com.termux/files/usr"):
+    from runtime_storage import ensure_private_runtime_storage, RuntimeStorageError
+    try:
+        _storage_result = ensure_private_runtime_storage(
+            project_root=os.path.dirname(os.path.abspath(__file__))
+        )
+        _migrated_count = int(_storage_result.get("migrated_files", 0))
+        if _migrated_count:
+            print(f"🔐 Private storage migration verified: {_migrated_count} file(s)")
+        else:
+            print("🔐 Private runtime storage ready")
+    except RuntimeStorageError as storage_error:
+        print("⛔ Private runtime storage migration failed: " + str(storage_error))
+        raise SystemExit(2)
+
 import requests
 
 import verifier
