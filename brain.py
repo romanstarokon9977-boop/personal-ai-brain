@@ -86,6 +86,7 @@ import integrity_audit
 import module_manager
 import execution_intent
 import autonomy_controller
+import moral_core
 import mode_manager
 import action_audit
 import git_readonly
@@ -3711,7 +3712,7 @@ def main():
 
     messages.append({
         "role": "system",
-        "content": (
+        "content": moral_core.build_system_instruction(
             "Ты — Personal AI Brain, персональный AI-ассистент пользователя. "
             "Всегда отвечай на русском языке, если пользователь не просит иначе. "
             "Давай короткие, конкретные и точные ответы. "
