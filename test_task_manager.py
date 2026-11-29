@@ -9,7 +9,7 @@ from task_manager import TaskManager, TaskManagerError
 
 class TaskManagerTests(unittest.TestCase):
     def setUp(self):
-        self.temp_dir = tempfile.TemporaryDirectory()
+        self.temp_dir = tempfile.TemporaryDirectory(dir=str(Path.home()))
         self.store = Path(self.temp_dir.name) / "tasks.json"
         self.manager = TaskManager(self.store)
         self.audit_patcher = patch(
