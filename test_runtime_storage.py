@@ -3,6 +3,7 @@ import pathlib
 import stat
 import tempfile
 import unittest
+from unittest import mock
 
 import runtime_storage
 
@@ -98,6 +99,15 @@ class PrivateRuntimeStorageMigrationTests(unittest.TestCase):
         self.runtime.symlink_to(real_root, target_is_directory=True)
         with self.assertRaisesRegex(runtime_storage.RuntimeStorageError, "RUNTIME_DIRECTORY_SYMLINK"):
             self.migrate()
+
+    def test_startup_fails_if_any_legacy_store_remains(self):
+        with mock.patch.object(
+            runtime_storage,
+            "migrate_legacy_runtime_data",
+            return_value={"ok": True, "shared_legacy_remaining": True},
+        ):
+            with self.assertRaisesRegex(runtime_storage.RuntimeStorageError, "RUNTIME_LEGACY_DATA_REMAINS"):
+                runtime_storage.ensure_private_runtime_storage()
 
     def test_symlink_source_is_rejected_without_following_it(self):
         outside = self.root / "outside.json"
