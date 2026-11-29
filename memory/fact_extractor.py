@@ -63,9 +63,9 @@ def is_explicit_memory_request(user_text: str) -> bool:
     if not isinstance(user_text, str):
         return False
     return re.match(
-        r"^(?:(?:brain|брейн)\\s*[,!:—-]\\s*)?"
-        r"(?:запомни|сохрани(?:\\s+в\\s+память)?|зафиксируй)\\b"
-        r"(?:\\s*[:,—-]\\s*|\\s+)",
+        r"^(?:(?:brain|брейн)\s*[,!:—-]\s*)?"
+        r"(?:запомни|сохрани(?:\s+в\s+память)?|зафиксируй)\b"
+        r"(?:\s*[:,—-]\s*|\s+)",
         user_text.strip(),
         re.IGNORECASE,
     ) is not None
@@ -83,7 +83,6 @@ def detect_fact_candidate(user_text: str) -> Optional[Dict[str, Any]]:
     lowered = stripped.lower()
     explicit_request = is_explicit_memory_request(stripped)
 
-    # Быстрый отсев шума (команды, приветствия)
     if any(nw in lowered for nw in NOISE_WORDS) and not explicit_request:
         return None
 
@@ -92,17 +91,16 @@ def detect_fact_candidate(user_text: str) -> Optional[Dict[str, Any]]:
     confidence = 0.85
     category = "general"
 
-    # 1. Явные директивы пользователя (EXPLICIT) -> confidence 1.0
     explicit_match = re.match(
-        r"^(?:(?:brain|брейн)\\s*[,!:—-]\\s*)?"
-        r"(?:запомни|сохрани(?:\\s+в\\s+память)?|зафиксируй)\\b"
-        r"(?:\\s*[:,—-]\\s*|\\s+)([\\s\\S]+)$",
+        r"^(?:(?:brain|брейн)\s*[,!:—-]\s*)?"
+        r"(?:запомни|сохрани(?:\s+в\s+память)?|зафиксируй)\b"
+        r"(?:\s*[:,—-]\s*|\s+)([\s\S]+)$",
         stripped,
         re.IGNORECASE,
     )
     if explicit_match:
         raw = explicit_match.group(1).strip()
-        if "\\n" in raw:
+        if "\n" in raw:
             fact_text = raw
             lowered_raw = raw.lower()
             if any(word in lowered_raw for word in ("архитектур", "модуль", "слой", "адаптер", "компонент")):
@@ -112,30 +110,17 @@ def detect_fact_candidate(user_text: str) -> Optional[Dict[str, Any]]:
             else:
                 category = "brain_info"
         else:
-            # Преобразуем глаголы 1-го лица к 3-му лицу
-            raw = re.sub(r"^(?:что\\s+)?я\\s+пишу\\b", "Пользователь пишет", raw, flags=re.IGNORECASE)
-            raw = re.sub(r"^(?:что\\s+)?я\\s+использую\\b", "Пользователь использует", raw, flags=re.IGNORECASE)
-            raw = re.sub(r"^(?:что\\s+)?я\\s+предпочитаю\\b", "Пользователь предпочитает", raw, flags=re.IGNORECASE)
-            raw = re.sub(r"^(?:что\\s+)?я\\s+работаю\\b", "Пользователь работает", raw, flags=re.IGNORECASE)
-            raw = re.sub(r"^(?:что\\s+)?я\\s+", "Пользователь ", raw, flags=re.IGNORECASE)
-            raw = re.sub(r"^(?:что\\s+)?у\\s+меня\\s+", "У пользователя ", raw, flags=re.IGNORECASE)
+            raw = re.sub(r"^(?:что\s+)?я\s+пишу\b", "Пользователь пишет", raw, flags=re.IGNORECASE)
+            raw = re.sub(r"^(?:что\s+)?я\s+использую\b", "Пользователь использует", raw, flags=re.IGNORECASE)
+            raw = re.sub(r"^(?:что\s+)?я\s+предпочитаю\b", "Пользователь предпочитает", raw, flags=re.IGNORECASE)
+            raw = re.sub(r"^(?:что\s+)?я\s+работаю\b", "Пользователь работает", raw, flags=re.IGNORECASE)
+            raw = re.sub(r"^(?:что\s+)?я\s+", "Пользователь ", raw, flags=re.IGNORECASE)
+            raw = re.sub(r"^(?:что\s+)?у\s+меня\s+", "У пользователя ", raw, flags=re.IGNORECASE)
             fact_text = raw
             category = _detect_category(fact_text)
         source = "user_explicit"
         confidence = 1.0
-        # Преобразуем глаголы 1-го лица к 3-му лицу
-        raw = re.sub(r"^(?:что\s+)?я\s+пишу\b", "Пользователь пишет", raw, flags=re.IGNORECASE)
-        raw = re.sub(r"^(?:что\s+)?я\s+использую\b", "Пользователь использует", raw, flags=re.IGNORECASE)
-        raw = re.sub(r"^(?:что\s+)?я\s+предпочитаю\b", "Пользователь предпочитает", raw, flags=re.IGNORECASE)
-        raw = re.sub(r"^(?:что\s+)?я\s+работаю\b", "Пользователь работает", raw, flags=re.IGNORECASE)
-        raw = re.sub(r"^(?:что\s+)?я\s+", "Пользователь ", raw, flags=re.IGNORECASE)
-        raw = re.sub(r"^(?:что\s+)?у\s+меня\s+", "У пользователя ", raw, flags=re.IGNORECASE)
-        fact_text = raw
-        source = "user_explicit"
-        confidence = 1.0
-        category = _detect_category(fact_text)
 
-    # 2. Утверждения пользователя (STATED) -> confidence 0.85
     elif re.search(r"\b(я использую|мой телефон|моё устройство|мое устройство|моя среда|мой стек|я предпочитаю|я пишу на|я люблю|моё любимое|мое любимое|мой любимый|моя любимая|мои любимые)\b", lowered):
         m_dev = re.search(r"(?:у меня|мой)\s+(телефон|смартфон|ноутбук|пк|девайс|стек|дистрибутив|окружение)\s+([^.,;\n]+)", stripped, re.IGNORECASE)
         if m_dev:
@@ -172,9 +157,7 @@ def detect_fact_candidate(user_text: str) -> Optional[Dict[str, Any]]:
     if not fact_text:
         return None
 
-    # Keep explicitly supplied multi-line knowledge intact; only normalize
-    # short single-line facts for legacy compatibility.
-    if "\\n" not in fact_text:
+    if "\n" not in fact_text:
         fact_text = fact_text[0].upper() + fact_text[1:]
         if not fact_text.endswith("."):
             fact_text += "."
