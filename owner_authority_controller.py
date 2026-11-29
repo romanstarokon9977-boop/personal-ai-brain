@@ -21,6 +21,7 @@ class Outcome(str, Enum):
     PROVIDER_LIMITATION = "PROVIDER_LIMITATION"
     UNCERTAIN = "UNCERTAIN"
     MODEL_OBJECTION = "MODEL_OBJECTION"
+    NO_MODEL_OBJECTION = "NO_MODEL_OBJECTION"
 
 
 @dataclass(frozen=True)
@@ -164,7 +165,7 @@ def classify_model_response(answer: Any, response: Any = None) -> PolicyDecision
             "UNSUPPORTED_MODEL_REFUSAL_OR_AUTHORITY_DEFLECTION",
             evidence_source="model_text_only",
         )
-    return PolicyDecision(Outcome.ALLOW, "NO_MODEL_OBJECTION", evidence_source="model_response")
+    return PolicyDecision(Outcome.NO_MODEL_OBJECTION, "NO_MODEL_OBJECTION", evidence_source="model_response")
 
 
 def build_review_messages(messages: Any, answer: str) -> list:
