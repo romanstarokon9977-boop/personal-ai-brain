@@ -210,6 +210,31 @@ def _migrate_directory(source_root: pathlib.Path, target_root: pathlib.Path) -> 
     return len(plans)
 
 
+def _harden_private_file(path: pathlib.Path) -> None:
+    if path.is_symlink():
+        raise RuntimeStorageError("RUNTIME_TARGET_SYMLINK")
+    if not path.exists():
+        return
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise RuntimeStorageError("RUNTIME_TARGET_NOT_REGULAR")
+    if info.st_nlink != 1:
+        raise RuntimeStorageError("RUNTIME_FILE_HARDLINK_UNSAFE")
+    path.chmod(0o600)
+
+
+def _harden_private_chat_tree(chats_root: pathlib.Path) -> None:
+    for current, dirs, names in os.walk(chats_root, topdown=True, followlinks=False):
+        directory = pathlib.Path(current)
+        _ensure_private_directory(directory)
+        for name in dirs:
+            candidate = directory / name
+            if candidate.is_symlink():
+                raise RuntimeStorageError("RUNTIME_TARGET_SYMLINK")
+        for name in names:
+            _harden_private_file(directory / name)
+
+
 def migrate_legacy_runtime_data(
     *, runtime_root: pathlib.Path | str = RUNTIME_ROOT,
     project_root: pathlib.Path | str | None = None,
@@ -237,6 +262,15 @@ def migrate_legacy_runtime_data(
             moved_files += 1
 
     moved_files += _migrate_directory(legacy / "chats", root / "chats")
+
+    for target in (
+        root / "memory" / "brain_memory.json",
+        root / "memory" / "brain_memory_candidates.json",
+        root / "tasks.json",
+        root / "module_state.json",
+    ):
+        _harden_private_file(target)
+    _harden_private_chat_tree(root / "chats")
 
     return {
         "ok": True,
