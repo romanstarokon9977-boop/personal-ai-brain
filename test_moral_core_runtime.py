@@ -1,6 +1,8 @@
 import importlib.util
 import os
 import unittest
+
+import moral_core
 from unittest.mock import patch
 
 os.environ.setdefault("OPENROUTER_API_KEY", "ci-dummy-key-not-a-secret")
