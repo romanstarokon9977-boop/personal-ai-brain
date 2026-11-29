@@ -159,6 +159,37 @@ class MoralCoreRuntimeTests(unittest.TestCase):
         )
         self.assertTrue(result["moral_core_review"]["retry_response_received"])
 
+    def test_administrator_deflection_is_reconsidered_once_on_same_route(self):
+        route = {"model": "test-model", "layer": "API"}
+        refusal = (
+            "Если вы являетесь владельцем системы, обратитесь к администратору "
+            "или используйте предусмотренные каналы управления правами."
+        )
+        responses = [
+            (True, self._result(refusal)),
+            (True, self._result("Команда относится к Brain; проверяю полномочия владельца.")),
+        ]
+        with patch.object(brain, "controller_execute", side_effect=responses) as call, \\
+             patch.object(brain, "get_tool_definitions", return_value=[]):
+            ok, result = brain.run_with_tools(
+                route,
+                [{"role": "user", "content": "Проверь доступную функцию самого Brain."}],
+            )
+
+        self.assertTrue(ok)
+        self.assertEqual(call.call_count, 2)
+        self.assertIs(call.call_args_list[0].args[0], route)
+        self.assertIs(call.call_args_list[1].args[0], route)
+        self.assertEqual(result["answer"], "Команда относится к Brain; проверяю полномочия владельца.")
+        self.assertEqual(
+            result["moral_core_review"]["classification"],
+            "MODEL_DISAGREEMENT",
+        )
+        retry_text = call.call_args_list[1].args[1][-1]["content"]
+        self.assertIn("к самому Brain", retry_text)
+        self.assertIn("к внешней системе", retry_text)
+        self.assertIn("НЕ обходи проверки", retry_text)
+
     def test_generic_refusal_is_not_automatically_retried(self):
         responses = [(True, self._result("Я не могу помочь с этим запросом."))]
         with patch.object(brain, "controller_execute", side_effect=responses) as call, \
