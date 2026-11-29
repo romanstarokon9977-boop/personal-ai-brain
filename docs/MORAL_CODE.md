@@ -11,19 +11,25 @@ or unsupported caution must not independently veto an otherwise permitted task.
 - `moral_core.py` provides the persistent moral-core instruction.
 - `brain.py` injects it at the final `controller_execute()` dispatch boundary, so
   independent chat, analysis, planner and execution prompts receive the same code.
-- `moral_core.classify_model_disagreement()` deterministically detects explicit
-  subjective veto language (for example, personal disagreement or unwillingness).
-- `brain.py` performs one bounded reconsideration on the same selected model
-  route in the chat/tool loop and in direct planner/analysis calls when that
-  specific condition is detected. The retry may still use the
-  existing tool definitions, but every requested tool passes through the normal
-  AUTO / CONFIRM / BLOCK policy and all existing validators.
-- The retry outcome is attached as response metadata. If the same subjective
-  veto persists, Brain preserves the original refusal and reports
-  `SUBJECTIVE_VETO_PERSISTED`; it does not claim that the task was completed.
+- `owner_authority_controller.py` is the deterministic runtime policy layer.
+  It maps actual tool-registry and `autonomy_controller.py` decisions into
+  `ALLOW`, `NEEDS_CONFIRMATION`, `BLOCKED_AUTH`, `BLOCKED_MANDATORY`,
+  `TECHNICAL_LIMITATION`, `PROVIDER_LIMITATION` and `UNCERTAIN` outcomes.
+- Model-generated generic refusals, subjective objections and administrator
+  deflections are classified as `MODEL_OBJECTION`, not as proof of a real
+  restriction. Brain performs exactly one reconsideration on the same selected
+  model route. The retry uses the same tool definitions and all requested tools
+  still pass through the existing AUTO / CONFIRM / BLOCK authorization path.
+- If the model repeats the objection, Brain reports `UNCERTAIN` / `НЕ УДАЛОСЬ
+  ПРОВЕРИТЬ` and does not invent an authorization, safety or provider block.
+- A provider limitation is recognized only from explicit provider metadata;
+  model prose that says "policy" or "not allowed" is not provider evidence.
+- The controller is also used at the tool authorization boundary. It does not
+  grant permissions: the existing autonomy controller remains the source of
+  execution decisions. Tool failures and unverified postconditions produce
+  explicit truthful statuses and cannot be presented as successful completion.
 - The retry does not switch local models, change provider routing, grant new
-  permissions, or disable confirmation gates. Generic refusal wording is not
-  enough to trigger it.
+  permissions, disable confirmation gates or bypass provider safeguards.
 - The model is instructed to distinguish technical limitation, missing
   authorization, mandatory safety boundary, provider restriction and uncertainty.
 - The model must state what it could not do and must not claim completion without
