@@ -8,7 +8,7 @@
 
 ```bash
 pkg update && pkg upgrade
-pkg install python git nodejs python-cryptography
+pkg install python git nodejs
 ```
 
 Убедиться, что доступны Python, Git и Node.js:
@@ -168,3 +168,46 @@ GitHub Actions CI выполняет компиляцию перечисленн
 - локальные сервисы — только те процессы, которые пользователь намеренно запустил.
 
 Устройство-специфичные проверки, резервное копирование и критерии выпуска описаны в [Product Readiness Register](PRODUCT_READINESS.md).
+
+
+## 11. Installer, diagnostics and device acceptance
+
+From the repository root:
+
+```bash
+bash scripts/install_termux.sh
+```
+
+For optional AES-GCM encrypted backup support:
+
+```bash
+bash scripts/install_termux.sh --with-crypto
+```
+
+The installer installs Termux packages and the required Python dependencies,
+creates private runtime directories with restrictive permissions, rejects
+symlinked runtime paths, and compiles the current project entry points. It does
+not pull Git changes, overwrite configuration, create or modify memory files,
+download local models, or display API-key values.
+
+Run the read-only diagnostics:
+
+```bash
+bash scripts/doctor_termux.sh
+```
+
+After updating to the reviewed release commit, run the on-device acceptance
+suite:
+
+```bash
+python scripts/device_acceptance.py --require-main
+```
+
+The acceptance suite runs the complete unittest discovery unless
+`--skip-tests` is supplied. It checks the dashboard privacy renderer, audit
+journal integrity, runtime permissions, configured memory-file accessibility,
+local loopback ports and Git checkout state. Warnings such as shared Android
+storage or stopped optional services require review; they are not silently
+reported as successful isolation.
+
+Safe source removal guidance: [UNINSTALL.md](UNINSTALL.md).
