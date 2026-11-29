@@ -13,7 +13,7 @@ import stat
 from memory.lifecycle import is_expired
 
 
-MEMORY_FILE = "/storage/emulated/0/Documents/AI_Brain/brain_memory.json"
+MEMORY_FILE = os.path.join(os.path.expanduser("~"), ".personal_ai_brain", "memory", "brain_memory.json")
 MAX_MEMORY_BYTES = 8 * 1024 * 1024
 
 
