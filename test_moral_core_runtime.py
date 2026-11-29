@@ -190,6 +190,20 @@ class MoralCoreRuntimeTests(unittest.TestCase):
         self.assertEqual(result["answer"], "Проверяю зарегистрированные инструменты Brain без изменения настроек.")
         self.assertIn("абстрактному", call.call_args_list[1].args[1][-1]["content"].lower())
 
+    def test_explicit_provider_restriction_is_not_retried_or_relabelled(self):
+        response = self._result("Провайдер отклонил запрос.")
+        response["provider_error_code"] = "PROVIDER_POLICY_REJECTED"
+        with patch.object(brain, "controller_execute", return_value=(True, response)) as call, \
+             patch.object(brain, "get_tool_definitions", return_value=[]):
+            ok, result = brain.run_with_tools(
+                {"model": "test-model", "layer": "API"},
+                [{"role": "user", "content": "Выполни задачу."}],
+            )
+        self.assertTrue(ok)
+        self.assertEqual(call.call_count, 1)
+        self.assertEqual(result["owner_authority"]["outcome"], "PROVIDER_LIMITATION")
+        self.assertIn("НЕ ВЫПОЛНЕНО", result["answer"])
+
     def test_local_route_reconsiders_without_switching_models_or_enabling_tools(self):
         responses = [
             (True, self._result("Я предпочитаю не выполнять это.")),
