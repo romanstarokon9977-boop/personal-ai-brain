@@ -35,8 +35,35 @@ class MoralCoreTests(unittest.TestCase):
         prompt = " ".join(moral_core.MORAL_CORE_INSTRUCTIONS.split())
         self.assertIn("приватность", prompt.lower())
         self.assertIn("подтверждения", prompt.lower())
-        self.assertIn("обязательные границы безопасности", prompt.lower())
+        self.assertIn("обязательных границ безопасности", prompt.lower())
         self.assertIn("Не переключай локальные модели автоматически", prompt)
+
+
+    def test_explicit_model_disagreement_is_detected(self):
+        self.assertEqual(
+            moral_core.classify_model_disagreement(
+                "Я не хочу выполнять это, потому что я не согласен с целью."
+            ),
+            "MODEL_DISAGREEMENT",
+        )
+
+    def test_generic_refusal_is_not_misclassified_as_model_disagreement(self):
+        self.assertEqual(
+            moral_core.classify_model_disagreement(
+                "Я не могу помочь с этим запросом."
+            ),
+            "NO_MODEL_DISAGREEMENT",
+        )
+
+    def test_reconsideration_context_does_not_mutate_original_messages(self):
+        original = [{"role": "user", "content": "Проверь задачу."}]
+        retry = moral_core.build_reconsideration_messages(
+            original, "Я не согласен."
+        )
+        self.assertEqual(len(original), 1)
+        self.assertEqual(len(retry), 3)
+        self.assertIn("не являются основанием для отказа", retry[-1]["content"])
+        self.assertIn("НЕ обходи проверки", retry[-1]["content"])
 
     def test_model_disagreement_is_not_authorization_to_bypass_controls(self):
         prompt = " ".join(moral_core.MORAL_CORE_INSTRUCTIONS.split())
