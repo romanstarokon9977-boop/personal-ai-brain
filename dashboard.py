@@ -211,9 +211,14 @@ def build_dashboard_snapshot(
     return _sanitize_snapshot(snapshot)
 
 
+def sanitize_dashboard_snapshot(snapshot: dict):
+    """Public boundary for consumers that expose dashboard snapshots."""
+    return _sanitize_snapshot(snapshot)
+
+
 def render_dashboard(snapshot: dict) -> str:
     """Render a compact panel after re-validating every displayed value."""
-    safe = _sanitize_snapshot(snapshot)
+    safe = sanitize_dashboard_snapshot(snapshot)
     if safe is None:
         return "ПАНЕЛЬ BRAIN\nНет данных."
 
