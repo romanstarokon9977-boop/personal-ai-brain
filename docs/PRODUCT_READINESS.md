@@ -33,7 +33,7 @@ This register separates code that is present and covered by repository tests fro
 
 ### G1 — Reproducible installation and startup
 - **Documentation and dependency manifest added in the current candidate:** `README.md`, `docs/TERMUX_INSTALL.md` and `requirements.txt` now describe the Termux prerequisites, setup and launch path.
-- A mainline installer, diagnostics script, safe-removal guide and on-device acceptance script are proposed in PR #118; its Termux-specific CI checks passed, while the general Python CI run is still in progress. These changes are not merged.
+- A mainline installer, diagnostics script, safe-removal guide and on-device acceptance script are proposed in PR #118. These changes are not merged; final CI checks and POCO F6 device acceptance remain release gates.
 - Clean installation, upgrade, restart and recovery still require a device acceptance run on POCO F6.
 - Verify fresh install, upgrade, restart and recovery without relying on hidden local state.
 - Verify model files and local llama.cpp binary prerequisites with actionable diagnostics.
