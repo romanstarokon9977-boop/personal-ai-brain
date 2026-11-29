@@ -2190,7 +2190,7 @@ def handle_mobile_dashboard_command():
         MOBILE_DASHBOARD_HANDLE = start_mobile_dashboard(_build_dashboard_snapshot)
         print("\nОткрой ссылку в браузере этого телефона:")
         print(MOBILE_DASHBOARD_HANDLE.url)
-        print("Ссылка содержит одноразовый токен. Не пересылай её другим.")
+        print("Ссылка содержит временный токен сессии. Не пересылай её другим.")
         print("Для остановки: панель остановить")
         return {"ok": True, "running": True}
     except Exception as error:
