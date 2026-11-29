@@ -77,6 +77,7 @@ def _atomic_private_copy(source: pathlib.Path, target: pathlib.Path) -> None:
     if target.exists():
         if not target.is_file() or _sha256_file(target) != source_hash:
             raise RuntimeStorageError("RUNTIME_MIGRATION_CONFLICT")
+        target.chmod(0o600)
     else:
         descriptor, temporary_name = tempfile.mkstemp(
             prefix=".runtime_migrate_", dir=str(target.parent)
