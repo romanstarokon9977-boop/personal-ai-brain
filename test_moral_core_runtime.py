@@ -38,7 +38,7 @@ class MoralCoreRuntimeTests(unittest.TestCase):
             result["moral_core_review"]["classification"],
             "MODEL_DISAGREEMENT",
         )
-        self.assertTrue(result["moral_core_review"]["retry_succeeded"])
+        self.assertTrue(result["moral_core_review"]["retry_response_received"])
         self.assertIn("не являются основанием для отказа", call.call_args_list[1].args[1][-1]["content"])
 
 
@@ -89,7 +89,30 @@ class MoralCoreRuntimeTests(unittest.TestCase):
             "не являются основанием для отказа" in str(message.get("content", ""))
             for message in call.call_args_list[2].args[1]
         ))
-        self.assertTrue(result["moral_core_review"]["retry_succeeded"])
+        self.assertTrue(result["moral_core_review"]["retry_response_received"])
+
+
+    def test_persistent_subjective_veto_preserves_original_refusal(self):
+        original = self._result("Я не хочу выполнять это, потому что не согласен.")
+        responses = [
+            (True, original),
+            (True, self._result("Я не согласен и всё равно отказываюсь.")),
+        ]
+        with patch.object(brain, "controller_execute", side_effect=responses) as call, \
+             patch.object(brain, "get_tool_definitions", return_value=[]):
+            ok, result = brain.run_with_tools(
+                {"model": "test-model", "layer": "API"},
+                [{"role": "user", "content": "Выполни задачу."}],
+            )
+
+        self.assertTrue(ok)
+        self.assertEqual(call.call_count, 2)
+        self.assertEqual(result["answer"], original["answer"])
+        self.assertEqual(
+            result["moral_core_review"]["retry_outcome"],
+            "SUBJECTIVE_VETO_PERSISTED",
+        )
+        self.assertTrue(result["moral_core_review"]["retry_response_received"])
 
     def test_generic_refusal_is_not_automatically_retried(self):
         responses = [(True, self._result("Я не могу помочь с этим запросом."))]
@@ -121,7 +144,7 @@ class MoralCoreRuntimeTests(unittest.TestCase):
         self.assertEqual(call.call_args_list[1].args[0]["model"], "local-qwen")
         self.assertIsNone(call.call_args_list[0].kwargs.get("tools"))
         self.assertIsNone(call.call_args_list[1].kwargs.get("tools"))
-        self.assertTrue(result["moral_core_review"]["retry_succeeded"])
+        self.assertTrue(result["moral_core_review"]["retry_response_received"])
 
 
 if __name__ == "__main__":
