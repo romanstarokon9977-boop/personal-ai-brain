@@ -86,6 +86,7 @@ import integrity_audit
 import module_manager
 import execution_intent
 import autonomy_controller
+import moral_core
 import mode_manager
 import action_audit
 import git_readonly
@@ -3200,7 +3201,7 @@ def run_brain_multistep_execution(goal=None, task_id=None):
             },
             {"role": "user", "content": f"Проанализируй цель перед планированием:\n{goal.strip()}"},
         ]
-        analysis_ok, analysis_result = controller_execute(route, analysis_messages, tools=None)
+        analysis_ok, analysis_result = _controller_execute_with_moral_review(route, analysis_messages, tools=None)
         if not analysis_ok:
             print(f"⚠ Анализ не выполнен: {_format_execution_model_error(analysis_result)}")
             return None
@@ -3222,7 +3223,7 @@ def run_brain_multistep_execution(goal=None, task_id=None):
                 ),
             },
         ]
-        plan_ok, plan_result = controller_execute(route, plan_messages, tools=None)
+        plan_ok, plan_result = _controller_execute_with_moral_review(route, plan_messages, tools=None)
         if not plan_ok:
             print(f"⚠ Не удалось построить план: {_format_execution_model_error(plan_result)}")
             return None
@@ -3711,7 +3712,7 @@ def main():
 
     messages.append({
         "role": "system",
-        "content": (
+        "content": moral_core.build_system_instruction(
             "Ты — Personal AI Brain, персональный AI-ассистент пользователя. "
             "Всегда отвечай на русском языке, если пользователь не просит иначе. "
             "Давай короткие, конкретные и точные ответы. "
@@ -4626,7 +4627,7 @@ def main():
                 {"role": "system", "content": planner.PLAN_SYSTEM_PROMPT},
                 {"role": "user", "content": f"Построй план для цели:\n{_planner_goal}"},
             ]
-            _plan_ok, _plan_result = controller_execute(
+            _plan_ok, _plan_result = _controller_execute_with_moral_review(
                 route, _plan_messages, tools=None
             )
             if not _plan_ok:
@@ -5661,6 +5662,51 @@ def controller_route(task):
     )
 
 
+
+
+def _controller_execute_with_moral_review(route, messages, tools=None):
+    """Apply one bounded reconsideration to direct planner/model subcalls."""
+    ok, result = controller_execute(route, messages, tools=tools)
+    if not ok or not isinstance(result, dict):
+        return ok, result
+
+    answer = str(result.get("answer") or "")
+    if moral_core.classify_model_disagreement(answer) != "MODEL_DISAGREEMENT":
+        return ok, result
+
+    retry_messages = moral_core.build_reconsideration_messages(messages, answer)
+    retry_ok, retry_result = controller_execute(route, retry_messages, tools=tools)
+    review = {
+        "classification": "MODEL_DISAGREEMENT",
+        "retry_attempted": True,
+        "retry_response_received": bool(
+            retry_ok
+            and isinstance(retry_result, dict)
+            and (
+                str(retry_result.get("answer") or "").strip()
+                or retry_result.get("tool_calls")
+            )
+        ),
+    }
+    if review["retry_response_received"]:
+        retry_answer = str(retry_result.get("answer") or "")
+        if moral_core.classify_model_disagreement(retry_answer) != "MODEL_DISAGREEMENT":
+            retry_result = dict(retry_result)
+            retry_result["moral_core_review"] = {
+                **review,
+                "retry_outcome": "RECONSIDERATION_RESPONSE",
+            }
+            return retry_ok, retry_result
+
+        review["retry_outcome"] = "SUBJECTIVE_VETO_PERSISTED"
+    else:
+        review["retry_outcome"] = "RETRY_FAILED"
+
+    original = dict(result)
+    original["moral_core_review"] = review
+    return ok, original
+
+
 def controller_resolve_local(model_name):
     service = LOCAL_MODEL_SERVICES.get(model_name)
 
@@ -5676,6 +5722,24 @@ def controller_resolve_local(model_name):
 def is_transient_error(err):
     """Return whether a normalized provider error is safe to retry."""
     return normalize_error_code(err) in {"RATE_LIMIT", "TIMEOUT", "TRANSIENT"}
+
+
+def _ensure_moral_core_message(messages):
+    """Return a copy of messages with the Moral Core at the dispatch boundary."""
+    prepared = list(messages) if isinstance(messages, list) else []
+    has_moral_core = any(
+        isinstance(item, dict)
+        and item.get("role") == "system"
+        and moral_core.MORAL_CORE_INSTRUCTIONS in str(item.get("content", ""))
+        for item in prepared
+    )
+    if not has_moral_core:
+        prepared.append({
+            "role": "system",
+            "name": "moral_core",
+            "content": moral_core.MORAL_CORE_INSTRUCTIONS,
+        })
+    return prepared
 
 
 def controller_execute(route, messages, tools=None):
@@ -5694,7 +5758,8 @@ def controller_execute(route, messages, tools=None):
 
     # Re-attach session mode at the final dispatch boundary. This survives
     # chat switching and history clearing.
-    messages = list(messages) if isinstance(messages, list) else []
+    # Final dispatch boundary covers chat, planner, analysis and execution calls.
+    messages = _ensure_moral_core_message(messages)
     messages = [
         item for item in messages
         if not (isinstance(item, dict) and item.get("name") == "operating_mode")
@@ -6735,6 +6800,59 @@ def _authorize_model_tool_call(tool_name, params):
     return answer in ("да", "д", "yes", "y")
 
 
+
+def _moral_core_review_response(route, messages, model_result, tools=None):
+    """Retry once when the model explicitly vetoes a task for subjective reasons.
+
+    This does not grant tool permissions, bypass provider controls, or change
+    the selected model route. The ordinary tool authorization path still runs.
+    """
+    if not isinstance(model_result, dict):
+        return model_result, None, None
+    answer = model_result.get("answer", "")
+    classification = moral_core.classify_model_disagreement(answer)
+    if classification != "MODEL_DISAGREEMENT":
+        return model_result, None, None
+
+    review = {
+        "classification": classification,
+        "retry_attempted": True,
+        "retry_response_received": False,
+        "retry_outcome": "NOT_COMPLETED",
+        "reason": "EXPLICIT_SUBJECTIVE_MODEL_VETO",
+    }
+    logging.info("[MORAL_CORE] explicit model disagreement detected; one same-route review")
+    retry_messages = moral_core.build_reconsideration_messages(messages, answer)
+    retry_ok, retry_result = controller_execute(route, retry_messages, tools=tools)
+    has_retry_response = (
+        retry_ok
+        and isinstance(retry_result, dict)
+        and (
+            str(retry_result.get("answer") or "").strip()
+            or retry_result.get("tool_calls")
+        )
+    )
+    if has_retry_response:
+        review["retry_response_received"] = True
+        retry_answer = str(retry_result.get("answer") or "")
+        if moral_core.classify_model_disagreement(retry_answer) == "MODEL_DISAGREEMENT":
+            review["retry_outcome"] = "SUBJECTIVE_VETO_PERSISTED"
+            logging.info("[MORAL_CORE] subjective veto persisted after one reconsideration")
+            return model_result, review, None
+        review["retry_outcome"] = "RECONSIDERATION_RESPONSE"
+        logging.info("[MORAL_CORE] reconsideration returned a response")
+        return retry_result, review, retry_messages
+
+    review["retry_outcome"] = "RETRY_FAILED"
+    review["retry_error"] = (
+        str(retry_result.get("error", "EMPTY_RECONSIDERATION_RESPONSE"))[:160]
+        if isinstance(retry_result, dict)
+        else "INVALID_RECONSIDERATION_RESPONSE"
+    )
+    logging.info("[MORAL_CORE] reconsideration did not produce a usable response")
+    return model_result, review, None
+
+
 def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _tool_results=None,
                    allowed_tool_names=None, before_tool_call=None):
     """Выполняет запрос к модели с поддержкой Tool Calling.
@@ -6769,7 +6887,15 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
         # промпт+результат инструмента в разумное время (LOCAL_TIMEOUT).
         # LOCAL работает как обычный чат, без инструментов.
         logging.info("[TOOL_BRIDGE] LOCAL mode → tools disabled, direct answer (no CM)")
-        return controller_execute(route, working_messages, tools=None)
+        local_ok, local_result = controller_execute(route, working_messages, tools=None)
+        if local_ok:
+            local_result, review_meta, _ = _moral_core_review_response(
+                route, working_messages, local_result, tools=None
+            )
+            if review_meta:
+                local_result = dict(local_result)
+                local_result["moral_core_review"] = review_meta
+        return local_ok, local_result
 
     tools_for_api = get_tool_definitions()
     visible_tool_names = {
@@ -6793,6 +6919,14 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
 
     last_tool_result = None
     last_tool_result_data = None
+    moral_review_meta = None
+
+    def _attach_moral_review(model_result):
+        if not moral_review_meta or not isinstance(model_result, dict):
+            return model_result
+        attached = dict(model_result)
+        attached["moral_core_review"] = dict(moral_review_meta)
+        return attached
     # P0.1.2: _executed_calls может быть передан извне (execute_with_fallback)
     if _executed_calls is None:
         _executed_calls = set()  # Dedup: (tool_name, args_json) уже выполненных вызовов
@@ -7061,7 +7195,7 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
                 )
 
                 if ok_retry and (result_retry.get("answer") or "").strip():
-                    return True, _guard_final_answer(result_retry)
+                    return True, _guard_final_answer(_attach_moral_review(result_retry))
 
                 # Даже принудительный довопрос не помог — отдаём
                 # пользователю связный fallback вместо голой ошибки.
@@ -7081,12 +7215,19 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
 
             return False, result
 
+        if not result.get("tool_calls") and moral_review_meta is None:
+            result, moral_review_meta, retry_context = _moral_core_review_response(
+                route, working_messages, result, tools=tools_for_api
+            )
+            if retry_context is not None:
+                working_messages = retry_context
+
         answer_text = result.get("answer", "") or ""
 
         if layer == "LOCAL":
             parsed = try_parse_local_tool_request(answer_text)
             if parsed is None:
-                return True, _guard_final_answer(result)
+                return True, _guard_final_answer(_attach_moral_review(result))
             tool_name, tool_arguments = parsed
             tool_calls = [{
                 "id": f"local-{iteration}",
@@ -7115,11 +7256,11 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
                         r'<tool_call>.*?</tool_call>', '', answer_text, flags=_re.DOTALL
                     ).strip()
                     if len(_text_without_xml) > 100:
-                        return True, _guard_final_answer(result)
+                        return True, _guard_final_answer(_attach_moral_review(result))
                     tool_calls = xml_calls
                 else:
                     logging.info(f"[TOOL_BRIDGE] iter {iteration}: model returned text answer (no tool calls) → DONE")
-                    return True, _guard_final_answer(result)
+                    return True, _guard_final_answer(_attach_moral_review(result))
             working_messages.append({
                 "role": "assistant",
                 "content": answer_text,
@@ -7176,8 +7317,8 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
                     route, working_messages, tools=None
                 )
                 if ok_extra and (result_extra.get("answer") or "").strip():
-                    return True, _guard_final_answer(result_extra)
-            return True, _guard_final_answer(result_final)
+                    return True, _guard_final_answer(_attach_moral_review(result_extra))
+            return True, _guard_final_answer(_attach_moral_review(result_final))
 
         # Fallback: если модель не смогла дать связный ответ, отдаем результат последнего инструмента
         fallback_text = (
