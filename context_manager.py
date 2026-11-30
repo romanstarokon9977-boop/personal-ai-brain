@@ -925,12 +925,21 @@ def prepare_context(
             c_str = m.get("content", "") or ""
             if m.get("role") == "system" and (m.get("name") == "memory" or "Контекст профиля и среды" in c_str):
                 orig_c_len = len(c_str)
-                core_only = _trim_memory_to_core(c_str)
+                other_size = current_size - _msg_size(m)
+                memory_content_budget = max(0, safe_budget - other_size - 50)
+                core_only = _trim_memory_to_core(c_str, memory_content_budget)
                 if len(core_only) < orig_c_len:
                     new_m = dict(m)
                     new_m["content"] = core_only
                     result_msgs[idx_m] = new_m
-                    details.append(f"trimmed memory to Core+tail ({orig_c_len} -> {len(core_only)} chars)")
+                    details.append(f"trimmed memory with protected rules ({orig_c_len} -> {len(core_only)} chars)")
+                if "arch_rules сохранены полностью" in core_only:
+                    details.append("arch_rules сохранены полностью")
+                    if len(core_only) > memory_content_budget:
+                        details.append(
+                            "protected arch_rules exceed remaining LOCAL context budget "
+                            f"({len(core_only)} > {memory_content_budget}); preserved intact"
+                        )
         current_size = _total_size(result_msgs)
 
     if current_size <= safe_budget:
