@@ -706,28 +706,81 @@ def _head_tail_trim(text: str, max_chars: int) -> str:
 # Основной вход
 # ============================================================
 
-def _trim_memory_to_core(content: str) -> str:
-    """Ф2 (BUG#11/#43): Core Rules + хвост свежих фактов при дефиците бюджета.
-    Полный срез фактов заменён на Core + последние MEMORY_FACTS_TAIL символов
-    фактов (рез по границе строки): самые свежие факты — в конце — выживают."""
+def _trim_memory_to_core(content: str, max_chars: Optional[int] = None) -> str:
+    """Keep the complete arch_rules blocks; trim ordinary facts first.
+
+    If protected architecture rules alone exceed max_chars, keep them intact.
+    The caller reports the over-budget condition instead of silently truncating
+    user-authored rules.
+    """
     marker = "\nДополнительные релевантные факты:"
     if marker not in content:
         return content
-    notice = "\n[... более старые факты опущены CM ...]"
+
     idx = content.index(marker)
     core_part = content[:idx].rstrip()
-    facts_part = content[idx:]
-    if len(facts_part) <= MEMORY_FACTS_TAIL + len(marker) + len(notice):
-        return content
-    tail = facts_part[-MEMORY_FACTS_TAIL:]
-    nl = tail.find("\n")
-    if nl != -1:
-        tail = tail[nl + 1:]
-    else:
-        tail = tail.lstrip("\n")
-    if not tail.strip():
-        return core_part + marker + notice
-    return core_part + marker + notice + "\n" + tail.rstrip()
+    facts_part = content[idx + len(marker):].lstrip("\n")
+    blocks = []
+    current = []
+
+    # Memory entries may contain embedded newlines. A new "- [" line starts
+    # the next entry; all following lines remain part of the current entry.
+    for line in facts_part.splitlines():
+        if line.startswith("- ["):
+            if current:
+                blocks.append(current)
+            current = [line]
+        elif current:
+            current.append(line)
+    if current:
+        blocks.append(current)
+
+    protected = []
+    ordinary = []
+    for block in blocks:
+        first_line = block[0]
+        if first_line.startswith("- [arch_rules]") or first_line.startswith(
+            "- [недавнее: arch_rules]"
+        ):
+            protected.append("\n".join(block).rstrip())
+        else:
+            ordinary.append("\n".join(block).rstrip())
+
+    # Preserve the previous Core+tail behavior when there are no arch_rules.
+    if not protected:
+        notice = "\n[... более старые факты опущены CM ...]"
+        if len(facts_part) <= MEMORY_FACTS_TAIL + len(marker) + len(notice):
+            return content
+        tail = facts_part[-MEMORY_FACTS_TAIL:]
+        nl = tail.find("\n")
+        if nl != -1:
+            tail = tail[nl + 1:]
+        else:
+            tail = tail.lstrip("\n")
+        if not tail.strip():
+            return core_part + marker + notice
+        return core_part + marker + notice + "\n" + tail.rstrip()
+
+    notice = "[... второстепенные факты опущены CM; arch_rules сохранены полностью ...]"
+    result = core_part + marker + "\n" + notice + "\n" + "\n".join(protected)
+
+    if max_chars is None:
+        # Retain a small amount of the newest ordinary context when no budget
+        # was supplied by a caller.
+        for block in reversed(ordinary):
+            candidate = result + "\n" + block
+            if len(candidate) > len(result) + MEMORY_FACTS_TAIL:
+                break
+            result = candidate
+        return result
+
+    # Add newest ordinary entries only when each complete block fits.
+    for block in reversed(ordinary):
+        candidate = result + "\n" + block
+        if len(candidate) <= max_chars:
+            result = candidate
+
+    return result
 
 
 def prepare_context(
