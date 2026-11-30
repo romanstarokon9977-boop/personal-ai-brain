@@ -65,7 +65,7 @@ Superseded historical branches must not be merged: #91–#97, #101–#103. PR #1
 3. Exercise encrypted backup verification, wrong-password rejection, tamper detection and interrupted restore/rollback with synthetic test data.
 4. Complete targeted device checks for memory lifecycle, audit journal, task/mode permissions and provider failure handling.
 5. Establish and verify the trusted code/config integrity baseline; `CODE_BASELINE_NOT_CONFIGURED` remains an explicit warning until a baseline is configured and checked.
-6. Test the optional embedding service separately on port 8090; stopped optional services are warnings, not evidence of failure in chat inference.
+6. Keep the retired `multilingual-e5-small` embedding service on port 8090 outside active acceptance; any replacement requires a separate benchmark and explicit approval.
 7. Update this register with exact commit, CI evidence, device results and remaining blockers. Do not mark the product release-ready while any critical gate is unverified.
 
 ## Acceptance and safety rules
@@ -107,7 +107,7 @@ This section supersedes the older commit baseline and device-evidence claims abo
 | 8.5 Mobile optimization | Compact Termux dashboard integrated | Accessibility/usability acceptance; touch-first browser UI remains deferred |
 | 9.1 Modular ecosystem | Strict declaration-only module contract integrated | Sandboxed loader, signed packages, lifecycle hooks and compatibility testing are future work |
 | 9.2 Portability | Encrypted export of memory/tasks/optional module state integrated | Settings/history completeness, path remapping and second-device import are future work |
-| 9.3 Local/cloud intelligence | Privacy-guarded LOCAL/API/Gemini routing integrated | LOCAL tool-calling disabled pending Qwen3 device acceptance; automatic embedding integration disabled pending port-8090 validation; explicit task/privacy/cost/latency policy remains |
+| 9.3 Local/cloud intelligence | Privacy-guarded LOCAL/API/Gemini routing integrated | LOCAL tool-calling disabled pending Qwen3 device acceptance; legacy `multilingual-e5-small` embedding provider deprecated and excluded from active runtime; explicit task/privacy/cost/latency policy remains |
 | 9.4 Provider independence | Typed adapter registry and normalized failures integrated | Broader provider conformance and live-provider tests remain external to CI |
 | 9.5 Standalone product | Installer, diagnostics, uninstall guide and acceptance script integrated | Repeat full acceptance on current main; clean install/upgrade/restart/recovery drill remains |
 
