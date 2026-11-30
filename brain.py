@@ -2322,7 +2322,7 @@ def run_guarded_semantic_memory_preview(embedder=None):
 
 def handle_semantic_memory_preview_command():
     """Deprecated legacy preview; never applies a merge."""
-    print("\\n⚠ УСТАРЕЛО: команда использует retired multilingual-e5-small на порту 8090.")
+    print("\n⚠ УСТАРЕЛО: команда использует retired multilingual-e5-small на порту 8090.")
     print("Сервис не входит в рабочую конфигурацию Brain; используйте только для изолированных тестов.")
     try:
         candidates = run_guarded_semantic_memory_preview()
