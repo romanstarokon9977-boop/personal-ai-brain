@@ -963,7 +963,19 @@ def prepare_context(
     last_tool_set = _find_last_tool_pair_indices(result_msgs)
     for i, m in enumerate(result_msgs):
         content = m.get("content", "") or ""
-        if content and len(content) > profile.tool_result_max and i not in last_tool_set:
+        is_memory_context = (
+            m.get("role") == "system"
+            and (
+                m.get("name") == "memory"
+                or "Контекст профиля и среды" in content
+            )
+        )
+        if (
+            content
+            and len(content) > profile.tool_result_max
+            and i not in last_tool_set
+            and not is_memory_context
+        ):
             # Не ломаем JSON повторным head+tail — сохраняем как есть
             stripped_c = content.strip()
             if stripped_c.startswith(("{", "[")):
