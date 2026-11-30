@@ -78,3 +78,45 @@ Superseded historical branches must not be merged: #91–#97, #101–#103. PR #1
 - The pre-migration canonical memory path under Android shared storage was not equivalent to Termux-private storage. PR #121 moved active stores into `~/.personal_ai_brain`; POCO F6 acceptance after that migration reported private memory storage and no known legacy shared stores. Repeat the check at the current release candidate and retain the rule that no private memory, prompts, credentials or logs enter GitHub.
 - CI is necessary but does not replace runtime, backup, recovery and privacy acceptance on POCO F6.
 - Report verified facts, warnings and unverified assumptions separately.
+
+
+## Current reconciliation — 2026-11-30
+
+This section supersedes the older commit baseline and device-evidence claims above. Current `main` is `6ba0f83e4993c5659886a0bace002d98e959a21e`.
+
+### Current device evidence
+
+- POCO F6 synchronized to current `main` (`6ba0f83e`) from `245502b4`; pre-update Git bundle created; Brain restarted; private runtime storage reported ready; 45 memory records loaded; MCP filesystem server started.
+- `python -m unittest -v test_local_context_performance` passed 5/5 on the phone.
+- This is a focused test only. Full device acceptance and full-suite execution on current `main` remain outstanding.
+- Large synthetic Qwen3 context stress timed out at 240 seconds. The request used synthetic data only; no private memory or external provider. A short separate synthetic inference passed all nine architecture-rule checks, but does not validate large-context performance.
+
+### Updated interpretation of sections 7–9
+
+| Area | Current interpretation | Remaining acceptance / scope |
+|---|---|---|
+| 7.1 Protected backups | AES-256-GCM export and transactional restore are integrated | Wrong-password, tamper, interrupted restore and full recovery drills on POCO F6; keep independent encrypted copy off-device |
+| 7.2 Integrity control | Read-only inventory and checksum/schema checks are integrated | Trusted code/config baseline and device tamper/missing/corrupt-store tests; SHA-256 sidecars are not signatures |
+| 7.3 Confidentiality | Core external-dispatch and one-request consent guards are integrated | Review logs/exports/connectors; current user input and ordinary active-chat history may still be sent to a provider explicitly selected by the user |
+| 7.4 Action journal | Hash-chained metadata journal and lifecycle events are integrated | Backup/restore event coverage plus hardlink, symlink, tamper, rotation and migration tests on device |
+| 7.5 Disaster recovery | Transactional restore and subprocess-interruption regressions exist in CI | Actual Android process-kill/power-loss drills and version-compatibility recovery remain |
+| 8.1 Dashboard | Read-only CLI dashboard integrated | POCO F6 display and command smoke test; graphical approval queue remains optional/deferred |
+| 8.2 Task management | Priority, pause/resume, checkpoint and verification foundations integrated | Plan editing, deadlines, consolidated approvals, cancellation and stop verification |
+| 8.3 Memory visualization | Read-only provenance inspection integrated | Searchable lifecycle UI and proposed-change diff/approval view |
+| 8.4 Operating modes | Session-scoped modes and final Tool Bridge allowlists integrated | Per-chat persistence and device validation for every mode/tool class |
+| 8.5 Mobile optimization | Compact Termux dashboard integrated | Accessibility/usability acceptance; touch-first browser UI remains deferred |
+| 9.1 Modular ecosystem | Strict declaration-only module contract integrated | Sandboxed loader, signed packages, lifecycle hooks and compatibility testing are future work |
+| 9.2 Portability | Encrypted export of memory/tasks/optional module state integrated | Settings/history completeness, path remapping and second-device import are future work |
+| 9.3 Local/cloud intelligence | Privacy-guarded LOCAL/API/Gemini routing integrated | LOCAL tool-calling disabled pending Qwen3 device acceptance; automatic embedding integration disabled pending port-8090 validation; explicit task/privacy/cost/latency policy remains |
+| 9.4 Provider independence | Typed adapter registry and normalized failures integrated | Broader provider conformance and live-provider tests remain external to CI |
+| 9.5 Standalone product | Installer, diagnostics, uninstall guide and acceptance script integrated | Repeat full acceptance on current main; clean install/upgrade/restart/recovery drill remains |
+
+### Superseded work
+
+PR #126 was closed without merging because its older Moral Core branch diverged from current `main`. The current owner-authority controller already classifies administrator deflection and has dedicated runtime tests. Do not revive or merge the old branch.
+
+### Release scope boundary
+
+The minimal release target is a reliable, privacy-guarded Termux assistant with local chat, cloud routing by explicit choice, controlled tools, persistent memory and verified backup/recovery. It is not a fully offline autonomous agent. Generic external MCP services, signed/sandboxed module loading, automatic semantic-memory lifecycle and autonomous code deployment are future capabilities unless separately specified and accepted.
+
+No feature should be enabled on the live phone solely to make a roadmap row read “complete”. Device validation must use synthetic data and preserve existing model services and private memory.
