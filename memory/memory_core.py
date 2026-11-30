@@ -704,10 +704,17 @@ def get_relevant_memory(query, max_results=3):
     query_words = _normalize_words(query)
     scored = []
 
+    # Ordinary facts stay small to prevent logs from flooding model context.
+    # Explicit architecture/development rules are allowed a bounded larger budget;
+    # this function is attached only to LOCAL private-context assembly.
+    max_rule_chars = 6000
+    max_dynamic_chars = 9000
     for e in entries:
-        # Защита от старых гигантских записей-логов в динамическом контексте
         text = e.get("text", "")
-        if len(text) > 300:
+        category = e.get("category", "facts")
+        if len(text) > 300 and not (
+            category in {"arch_rules", "dev_rules"} and len(text) <= max_rule_chars
+        ):
             continue
         score = _score_entry(e, query_words, query)
         if score > 0:
@@ -727,22 +734,35 @@ def get_relevant_memory(query, max_results=3):
     dynamic_entries = scored[:max_results]
     shown_ids = {e.get("id") for _, e in dynamic_entries}
     fact_lines = []
+    used_chars = 0
     for score, e in dynamic_entries:
-        fact_lines.append(f"- [{e.get('category', 'facts')}] {e['text']}")
+        text = e.get("text", "")
+        rendered = f"- [{e.get('category', 'facts')}] {text}"
+        if used_chars + len(rendered) > max_dynamic_chars:
+            continue
+        fact_lines.append(rendered)
+        used_chars += len(rendered)
 
-    # FRESH_FALLBACK (Ф0, BUG#11/#44): lexical retrieval не поднимает свежие
-    # записи без лексического моста к запросу. Добор: максимум 2 последних
-    # записей canon (обход с конца), фильтр <= 300, исключение по id.
+    # Fresh fallback keeps recent short facts and bounded architecture/dev rules.
+    # Large notes/logs in other categories never enter model context.
     fresh_added = 0
     for e in reversed(entries):
         if fresh_added >= 2:
             break
         if e.get("id") in shown_ids:
             continue
-        if len(e.get("text", "")) > 300:
+        text = e.get("text", "")
+        category = e.get("category", "facts")
+        if len(text) > 300 and not (
+            category in {"arch_rules", "dev_rules"} and len(text) <= max_rule_chars
+        ):
+            continue
+        rendered = f"- [недавнее: {category}] {text}"
+        if used_chars + len(rendered) > max_dynamic_chars:
             continue
         shown_ids.add(e.get("id"))
-        fact_lines.append(f"- [недавнее] {e['text']}")
+        fact_lines.append(rendered)
+        used_chars += len(rendered)
         fresh_added += 1
 
     if fact_lines:
