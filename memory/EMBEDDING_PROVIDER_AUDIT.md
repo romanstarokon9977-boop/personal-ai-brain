@@ -1,6 +1,10 @@
-# P3.2.1 — Local embedding provider: implementation and device-validation status
+# P3.2.1 — DEPRECATED: legacy local embedding provider
 
 Last reconciled with `main` at `2d924da3de0a0b3c408e0b197014c89591c68738` (2026-11-20).
+
+## Status: deprecated / excluded from active runtime
+
+The original `multilingual-e5-small-f16.gguf` experiment on port `8090` is retired from the active Personal AI Brain setup. The user observed unacceptable latency; an earlier contradiction probe also produced a high cosine similarity (`0.943868`) for opposing statements. This adapter is **not a required service**, is not started automatically, and is excluded from device acceptance and routine diagnostics. Keep the implementation only for isolated regression tests. Do not start or reconnect the old model unless a new benchmark and explicit approval justify it.
 
 ## Purpose and privacy boundary
 
@@ -25,13 +29,15 @@ The guarded semantic preview is exposed by Memory Core as `preview_guarded_seman
 ## What is not yet proven
 
 - The provider is not automatically wired into Brain's normal startup or memory-retrieval lifecycle.
-- The dedicated embedding server on port 8090 has not been verified on POCO F6 in this GitHub-only work.
+- The retired `multilingual-e5-small` endpoint on port 8090 is not part of the active device configuration.
 - The candidate GGUF model file, provenance, checksum, model compatibility, memory footprint, thermal behavior, latency and Russian semantic quality have not been measured on the device.
 - Existing Qwen chat servers on ports 8085 and 8088 must remain separate; their chat endpoint is not evidence of embedding support.
 
 ## Device validation gate
 
-Before enabling automatic use:
+This provider is currently deprecated. Reconsideration would require a new model selection and a fresh benchmark; the historical 8090 service is not an acceptance prerequisite.
+
+If a replacement is proposed, its validation must include:
 1. Record the installed llama.cpp version/commit and confirm embedding support.
 2. Verify the selected GGUF artifact, provenance, license and SHA-256.
 3. Start a separate embedding-only server on loopback; do not alter Qwen chat services.
@@ -49,11 +55,11 @@ No personal memory records should be used for initial device tests without expli
 |---|---|
 | Loopback-only provider implementation | Implemented |
 | Provider contract tests | Present in CI |
-| Guarded read-only semantic preview | Implemented |\n| Local CLI preview command (`память семантика`) | Implemented; requires a separately started loopback embedding service |
+| Guarded read-only semantic preview | Implemented |\n| Local CLI preview command (`память семантика`) | Deprecated; retained only for isolated tests |
 | Explicit reviewed apply path | Implemented |
 | Automatic Brain lifecycle integration | Not implemented |
-| Dedicated server validation on POCO F6 | Not verified |
+| Legacy `multilingual-e5-small` server on POCO F6 | Retired; not required |
 | Device performance and semantic benchmark | Not verified |
 | External embedding API fallback | Not present |
 
-This distinction is mandatory: implemented adapter and passing synthetic tests do not establish that the local embedding service is operational on the target phone.
+This distinction is mandatory: the adapter's implementation and synthetic tests do not make the retired embedding service an active or required Brain component.

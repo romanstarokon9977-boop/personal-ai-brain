@@ -33,7 +33,7 @@ path remains the only apply mechanism. It revalidates exact source snapshots, us
 
 ## Provider boundary
 
-The local embedding adapter targets a dedicated llama.cpp /v1/embeddings server, accepts loopback URLs only, disables environment proxies and HTTP redirects, defaults to 127.0.0.1:8090, validates response shape and 384-dimensional vectors, and has no remote fallback. FactFrame extraction leaves unspecified validity intervals unknown rather than fabricating dates; incomplete one-sided intervals fail closed. Providers are explicitly injected; no server is started automatically.
+The legacy local embedding adapter targets a dedicated llama.cpp /v1/embeddings server and is retained only for isolated tests. Its original `multilingual-e5-small` endpoint on port `8090` is deprecated and excluded from the active Brain runtime because of unacceptable latency and weak contradiction discrimination. It is not a required service and is not started automatically. FactFrame extraction leaves unspecified validity intervals unknown rather than fabricating dates; incomplete one-sided intervals fail closed.
 
 This PR does not claim that fact frames are automatically extracted from arbitrary natural-language memory or that a local embedding provider is wired into Brain. Those remain separate integrations requiring their own device validation.
 
@@ -50,4 +50,4 @@ Former expected-failure cases now run as ordinary guarded-preview tests. The nar
 
 ## Device validation gate
 
-The adapter is implemented and contract-tested, but the dedicated embedding server/model has not yet been validated on POCO F6. Before enabling live use, run the synthetic device checks in memory/EMBEDDING_PROVIDER_AUDIT.md against a separate llama.cpp embedding server on loopback port 8090. Existing Qwen chat services are not changed. CI uses only synthetic temporary memory.
+The historical port-8090 embedding service is deprecated and is not part of device acceptance. Any future replacement model requires a separate latency/quality benchmark and explicit approval before it can be considered for live use. Existing Qwen chat services on ports 8085 and 8088 remain separate. CI uses only synthetic temporary memory.

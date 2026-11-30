@@ -146,7 +146,8 @@ def main() -> int:
         "legacy user data remains in shared storage" if legacy_remaining else "no legacy user stores found",
     ))
 
-    for port in (8085, 8088, 8090):
+    print("[INFO] legacy embedding endpoint 8090 — deprecated; excluded from active-service acceptance")
+    for port in (8085, 8088):
         probe = socket.socket()
         probe.settimeout(0.2)
         try:

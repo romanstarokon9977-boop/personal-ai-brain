@@ -1,4 +1,8 @@
-# P3.2.3 — Read-only local embedding benchmark
+# P3.2.3 — ARCHIVED: legacy local embedding benchmark
+
+## Status: archived
+
+This benchmark targets the retired `multilingual-e5-small` service on port `8090`. That model was removed from the active device workflow because of unacceptable latency and weak contradiction discrimination. Do not run this benchmark as part of routine setup or acceptance. It is retained as historical evidence only.
 
 ## Purpose
 
@@ -17,7 +21,7 @@ This is an offline-first, synthetic benchmark. It does not import Brain modules,
 
 ## Run on POCO F6 / Termux
 
-Prerequisite: the dedicated local embedding server is already running on loopback port 8090. Do not stop or reconfigure the existing Brain/model servers on ports 8085 or 8088.
+Historical prerequisite only: this archived benchmark expected the retired embedding server on loopback port 8090. Do not start it for routine Brain use or change the active Qwen chat servers on ports 8085/8088.
 
 From the repository root:
 

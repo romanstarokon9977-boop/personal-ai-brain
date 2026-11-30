@@ -1,4 +1,7 @@
-"""Loopback-only OpenAI-compatible llama.cpp embeddings client."""
+"""DEPRECATED legacy embeddings client; retained for isolated tests only.
+
+The multilingual-e5-small endpoint on port 8090 is not part of active Brain runtime.
+"""
 from __future__ import annotations
 import json,math,urllib.error,urllib.request
 from urllib.parse import urlparse
@@ -11,6 +14,8 @@ class LocalEmbeddingError(RuntimeError):
     """Local embedding endpoint unavailable or returned invalid data."""
 
 class LocalEmbeddingProvider:
+    """Deprecated adapter for the retired multilingual-e5-small experiment."""
+
     def __init__(self,base_url="http://127.0.0.1:8090",model="multilingual-e5-small",timeout=30.0,dimension=384):
         parsed=urlparse(base_url)
         if (parsed.scheme!="http" or parsed.hostname not in {"127.0.0.1","localhost","::1"} or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path not in {"","/"}): raise ValueError("LOOPBACK_URL_REQUIRED")
