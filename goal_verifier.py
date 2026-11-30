@@ -195,6 +195,23 @@ def verify_goal_result(
             ["SELF_IMPROVEMENT_REPORT_SCHEMA_VALID", "READ_ONLY_FLAG_CONFIRMED"],
         )
 
+    if tool_name == "read_file":
+        path = params.get("path")
+        reported = tool_result.get("result")
+        if not isinstance(path, str) or not path.strip():
+            return _result("UNCERTAIN", tool_name, ["READ_POSTCONDITION_INPUT_MISSING"])
+        if not isinstance(reported, str):
+            return _result("UNCERTAIN", tool_name, ["READ_RESULT_NOT_TEXT"])
+        if "[OUTPUT_TRUNCATED]" in reported:
+            return _result("UNCERTAIN", tool_name, ["READ_RESULT_TRUNCATED"])
+        try:
+            actual = _read_persisted(path)
+        except (OSError, UnicodeError, ValueError) as error:
+            return _result("FAIL", tool_name, [f"READ_READBACK_FAILED:{type(error).__name__}"])
+        if reported != actual:
+            return _result("FAIL", tool_name, ["READ_CONTENT_MISMATCH"])
+        return _result("PASS", tool_name, ["READ_FILE_CONTENT_MATCHES_PERSISTED_FILE"])
+
     if tool_name == "write_file":
         path = params.get("path")
         expected = params.get("content")
