@@ -48,14 +48,14 @@ class LocalContextPerformanceTests(unittest.TestCase):
             "Документированное развитие",
             "Общий принцип применения",
         ]
-        architecture = "\\n".join(principles) + "\\n" + ("Архитектурное уточнение. " * 45)
+        architecture = "\n".join(principles) + "\n" + ("Архитектурное уточнение. " * 45)
         ordinary = "Обычная заметка не является защищённым правилом. " * 100
         memory = (
-            "Контекст профиля и среды:\\n"
-            "- Базовый профиль LOCAL.\\n"
-            "Дополнительные релевантные факты:\\n"
-            f"- [facts] {ordinary}\\n"
-            f"- [arch_rules] {architecture}\\n"
+            "Контекст профиля и среды:\n"
+            "- Базовый профиль LOCAL.\n"
+            "Дополнительные релевантные факты:\n"
+            f"- [facts] {ordinary}\n"
+            f"- [arch_rules] {architecture}\n"
         )
         messages = [
             {"role": "system", "name": "memory", "content": memory},
@@ -79,9 +79,9 @@ class LocalContextPerformanceTests(unittest.TestCase):
     def test_oversized_protected_architecture_rules_are_not_silently_truncated(self):
         protected = "ПРАВИЛО_АРХИТЕКТУРЫ_НАЧАЛО " + ("полное правило " * 500)
         memory = (
-            "Контекст профиля и среды:\\n"
-            "Дополнительные релевантные факты:\\n"
-            f"- [arch_rules] {protected}\\n"
+            "Контекст профиля и среды:\n"
+            "Дополнительные релевантные факты:\n"
+            f"- [arch_rules] {protected}\n"
         )
         messages = [
             {"role": "system", "name": "memory", "content": memory},
