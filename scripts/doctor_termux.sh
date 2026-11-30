@@ -51,7 +51,8 @@ legacy = pathlib.Path("/storage/emulated/0/Documents/AI_Brain")
 sensitive = [legacy / "brain_memory.json", legacy / "brain_memory_candidates.json", legacy / "chats"]
 print("Legacy shared-storage data:", "WARNING: migration pending" if any(p.exists() or p.is_symlink() for p in sensitive) else "none found")
 
-for port in (8085, 8088, 8090):
+print("Legacy embedding endpoint 8090: deprecated; excluded from active-service diagnostics")
+for port in (8085, 8088):
     probe = socket.socket()
     probe.settimeout(0.25)
     try:
