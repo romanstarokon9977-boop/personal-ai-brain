@@ -1,163 +1,135 @@
-import importlib.util
-import sys
-import time
-from unittest.mock import patch, MagicMock
+"""Unit tests for Brain's API fallback and model-list contract.
 
-FILE = "brain.py"
+All provider calls are mocked; importing this module has no runtime side effects.
+"""
 
-# --- Загружаем модуль по пути (имя с точкой) ---
-spec = importlib.util.spec_from_file_location("brain", FILE)
-brain = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(brain)
+import os
+os.environ.setdefault("OPENROUTER_API_KEY", "ci-dummy-key-not-a-secret")
 
-print("=" * 64)
-print("ТЕСТ BRAIN — проверка патчей 1, 2, 3")
-print("=" * 64)
+import unittest
+from unittest.mock import MagicMock, patch
 
-results = {}
+import brain
 
-# ============================================================
-# ТЕСТ 1: статистика пишется actual_model, а не запрошенному model_id
-# ============================================================
-print("\n[ТЕСТ 1] Статистика после fallback...")
 
-primary = brain.PRIMARY_MODEL
-fallback_model = "minimax/minimax-m3:free"
+class BrainControllerFallbackTests(unittest.TestCase):
+    def setUp(self):
+        self.old_stats = brain.state.get("model_stats", {})
+        self.old_lock = {
+            key: brain.state.get(key)
+            for key in ("model_lock", "model_lock_type", "model_lock_layer")
+        }
+        self.old_mode = brain.ACTIVE_MODE
+        brain.state["model_stats"] = {}
+        brain.controller_unlock()
+        brain.ACTIVE_MODE = "conversation"
 
-def fake_post(url, headers=None, json=None, timeout=None):
-    resp = MagicMock()
-    requested_model = json.get("model")
+    def tearDown(self):
+        brain.state["model_stats"] = self.old_stats
+        for key, value in self.old_lock.items():
+            brain.state[key] = value
+        brain.ACTIVE_MODE = self.old_mode
 
-    if requested_model == primary:
-        # Первичная модель всегда отдаёт 429
-        resp.status_code = 429
-        resp.json.return_value = {
-            "error": {
-                "metadata": {
-                    "retry_after_seconds": 1,
-                    "limit_source": "test",
-                    "provider_name": "test"
+    def test_primary_rate_limit_uses_fallback_and_updates_auto_lock(self):
+        primary = brain.PRIMARY_MODEL
+        fallback = "minimax/minimax-m3:free"
+        diag = {
+            "input_size": 10, "budget": 100, "output_size": 10,
+            "used_pct": 10, "messages_in": 1, "messages_out": 1,
+            "trimmed": False,
+        }
+
+        def fake_post(url, headers=None, json=None, timeout=None):
+            item = MagicMock()
+            requested = json.get("model")
+            if requested == primary:
+                item.status_code = 429
+                item.headers = {}
+                item.text = ""
+                item.json.return_value = {
+                    "error": {"metadata": {
+                        "retry_after_seconds": 1,
+                        "limit_source": "synthetic",
+                        "provider_name": "synthetic",
+                    }}
                 }
-            }
+            else:
+                item.status_code = 200
+                item.headers = {}
+                item.text = ""
+                item.json.return_value = {
+                    "choices": [{"message": {"content": "fallback response"}}],
+                    "model": requested,
+                    "provider": "SyntheticProvider",
+                }
+            return item
+
+        with (
+            patch.object(brain.requests, "post", side_effect=fake_post),
+            patch.object(brain, "rank_models", return_value=[{"id": fallback}]) as rank,
+            patch.object(
+                brain.context_manager,
+                "prepare_context",
+                side_effect=lambda messages, layer: (messages, diag),
+            ),
+        ):
+            ok, result = brain.controller_execute(
+                {"model": primary, "layer": "API", "lock_type": "AUTO"},
+                [{"role": "user", "content": "synthetic request"}],
+            )
+
+        self.assertTrue(ok)
+        self.assertEqual(result["answer"], "fallback response")
+        self.assertEqual(result["model"], fallback)
+        rank.assert_called_once_with("general")
+        self.assertEqual(brain.state["model_lock"], fallback)
+        self.assertEqual(brain.state["model_lock_type"], "AUTO")
+        self.assertEqual(brain.state["model_lock_layer"], "API")
+        self.assertEqual(brain.get_model_stats(primary)["rate_429"], 1)
+
+    def test_non_transient_auth_failure_does_not_select_fallback(self):
+        primary = brain.PRIMARY_MODEL
+        item = MagicMock()
+        item.status_code = 401
+        item.headers = {}
+        item.text = ""
+        item.json.return_value = {"error": {"message": "invalid API key"}}
+        diag = {
+            "input_size": 10, "budget": 100, "output_size": 10,
+            "used_pct": 10, "messages_in": 1, "messages_out": 1,
+            "trimmed": False,
         }
-    else:
-        # Любая другая модель — успех
-        resp.status_code = 200
-        resp.json.return_value = {
-            "choices": [{"message": {"content": "тестовый ответ"}}],
-            "model": requested_model,
-            "provider": "TestProvider"
-        }
-    return resp
 
-# Сброс состояния перед тестом
-brain.state["model_stats"].clear()
-brain.controller_unlock()
+        with (
+            patch.object(brain.requests, "post", return_value=item),
+            patch.object(brain, "rank_models") as rank,
+            patch.object(
+                brain.context_manager,
+                "prepare_context",
+                side_effect=lambda messages, layer: (messages, diag),
+            ),
+        ):
+            ok, result = brain.controller_execute(
+                {"model": primary, "layer": "API", "lock_type": "AUTO"},
+                [{"role": "user", "content": "synthetic request"}],
+            )
 
-with patch.object(brain.requests, "post", side_effect=fake_post):
-    # Форсируем рейтинг так, чтобы fallback_model была первым кандидатом
-    original_rank = brain.rank_models
-    def fake_rank(task):
-        return [{"id": fallback_model, "context_length": 1000000}]
-    brain.rank_models = fake_rank
+        self.assertFalse(ok)
+        self.assertIn("invalid API key", result["error"])
+        rank.assert_not_called()
 
-    route = {"model": primary, "layer": "API", "lock_type": "AUTO"}
-    ok, result = brain.controller_execute(route, [{"role": "user", "content": "тест"}])
+    def test_show_models_returns_rendered_text(self):
+        models = [
+            {"id": "synthetic/model-a:free", "context_length": 100_000},
+            {"id": "synthetic/model-b:free", "context_length": 200_000},
+        ]
+        with patch.object(brain, "get_free_models", return_value=models):
+            rendered = brain.show_models()
 
-    brain.rank_models = original_rank
+        self.assertIsInstance(rendered, str)
+        self.assertIn("model-a", rendered)
+        self.assertIn("model-b", rendered)
 
-if not ok:
-    print(f"  ❌ ПРОВАЛ: fallback не сработал, error={result.get('error')}")
-    results["test1_fallback_works"] = False
-else:
-    print(f"  ✅ Fallback сработал, ответ от: {result.get('model')}")
-    results["test1_fallback_works"] = True
 
-    # Эмулируем то, что делает main() после успеха
-    actual_model = result["model"]
-    stats = brain.get_model_stats(actual_model)
-    stats["success"] += 1
-    stats["total_time"] += result["time"]
-
-    stats_primary = brain.state["model_stats"].get(primary, {})
-    stats_fallback = brain.state["model_stats"].get(actual_model, {})
-
-    if stats_fallback.get("success", 0) == 1 and stats_primary.get("success", 0) == 0:
-        print(f"  ✅ ПАТЧ 1 РАБОТАЕТ: success записан модели {actual_model}, не {primary}")
-        results["patch1"] = True
-    else:
-        print(f"  ❌ ПАТЧ 1 НЕ РАБОТАЕТ: primary success={stats_primary.get('success', 0)}, fallback success={stats_fallback.get('success', 0)}")
-        results["patch1"] = False
-
-# ============================================================
-# ТЕСТ 2: lock обновляется на fallback-модель после успеха
-# ============================================================
-print("\n[ТЕСТ 2] Lock после fallback...")
-
-brain.controller_unlock()
-
-with patch.object(brain.requests, "post", side_effect=fake_post):
-    original_rank = brain.rank_models
-    brain.rank_models = fake_rank
-
-    route = {"model": primary, "layer": "API", "lock_type": "AUTO"}
-    ok, result = brain.controller_execute(route, [{"role": "user", "content": "тест2"}])
-
-    brain.rank_models = original_rank
-
-current_lock = brain.state.get("model_lock")
-
-if ok and current_lock == fallback_model:
-    print(f"  ✅ ПАТЧ 2 РАБОТАЕТ: lock переключился на {current_lock}")
-    results["patch2"] = True
-elif ok and current_lock == primary:
-    print(f"  ❌ ПАТЧ 2 НЕ РАБОТАЕТ: lock остался на {primary}, хотя ответила {result.get('model')}")
-    results["patch2"] = False
-else:
-    print(f"  ⚠️ Тест неубедителен: ok={ok}, lock={current_lock}")
-    results["patch2"] = None
-
-brain.controller_unlock()
-
-# ============================================================
-# ТЕСТ 3: show_models() возвращает текст (для записи в историю)
-# ============================================================
-print("\n[ТЕСТ 3] show_models() возвращает строку...")
-
-try:
-    with patch.object(brain, "get_free_models", return_value=[
-        {"id": "test/model-a:free", "context_length": 100000},
-        {"id": "test/model-b:free", "context_length": 200000},
-    ]):
-        text = brain.show_models()
-
-    if isinstance(text, str) and len(text) > 20 and "model-a" in text:
-        print(f"  ✅ ПАТЧ 3 РАБОТАЕТ: show_models() вернул {len(text)} символов текста")
-        results["patch3"] = True
-    else:
-        print(f"  ❌ ПАТЧ 3 НЕ РАБОТАЕТ: возвращено {repr(text)[:100]}")
-        results["patch3"] = False
-except Exception as e:
-    print(f"  ❌ ОШИБКА при вызове show_models(): {e}")
-    results["patch3"] = False
-
-# ============================================================
-# ИТОГ
-# ============================================================
-print("\n" + "=" * 64)
-print("ИТОГ")
-print("=" * 64)
-
-all_ok = all(v is True for v in [results.get("patch1"), results.get("patch2"), results.get("patch3")])
-
-for name in ["patch1", "patch2", "patch3"]:
-    status = results.get(name)
-    mark = "✅" if status is True else ("❌" if status is False else "⚠️")
-    print(f"{mark} {name}")
-
-print("=" * 64)
-if all_ok:
-    print("🎉 ВСЕ ПАТЧИ РАБОТАЮТ КОРРЕКТНО")
-else:
-    print("⚠️ ЕСТЬ ПРОБЛЕМЫ — смотри детали выше")
-print("=" * 64)
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
