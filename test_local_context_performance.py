@@ -35,5 +35,69 @@ class LocalContextPerformanceTests(unittest.TestCase):
         self.assertEqual(prepared[-4:], history[-4:])
 
 
+
+    def test_architecture_rules_survive_local_memory_trimming(self):
+        principles = [
+            "Модульная архитектура",
+            "Единый источник истины",
+            "Проверяемое исполнение",
+            "Постоянная память",
+            "Обратная связь как источник улучшений",
+            "Минимальные и безопасные изменения",
+            "Совместимость и переносимость",
+            "Документированное развитие",
+            "Общий принцип применения",
+        ]
+        architecture = "\n".join(principles) + "\n" + ("Архитектурное уточнение. " * 45)
+        ordinary = "Обычная заметка не является защищённым правилом. " * 100
+        memory = (
+            "Контекст профиля и среды:\n"
+            "- Базовый профиль LOCAL.\n"
+            "Дополнительные релевантные факты:\n"
+            f"- [facts] {ordinary}\n"
+            f"- [arch_rules] {architecture}\n"
+        )
+        messages = [
+            {"role": "system", "name": "memory", "content": memory},
+            {"role": "user", "content": "Проверь архитектурные правила"},
+        ]
+
+        prepared, diag = context_manager.prepare_context(messages, "LOCAL")
+        memory_after = next(
+            item["content"] for item in prepared
+            if item.get("role") == "system" and item.get("name") == "memory"
+        )
+
+        for principle in principles:
+            with self.subTest(principle=principle):
+                self.assertIn(principle, memory_after)
+        self.assertNotIn(ordinary, memory_after)
+        self.assertTrue(diag["trimmed"])
+        self.assertLessEqual(diag["output_size"], diag["safe_budget"])
+        self.assertTrue(any("arch_rules сохранены полностью" in item for item in diag["details"]))
+
+    def test_oversized_protected_architecture_rules_are_not_silently_truncated(self):
+        protected = "ПРАВИЛО_АРХИТЕКТУРЫ_НАЧАЛО " + ("полное правило " * 500)
+        memory = (
+            "Контекст профиля и среды:\n"
+            "Дополнительные релевантные факты:\n"
+            f"- [arch_rules] {protected}\n"
+        )
+        messages = [
+            {"role": "system", "name": "memory", "content": memory},
+            {"role": "user", "content": "Проверь"},
+        ]
+
+        prepared, diag = context_manager.prepare_context(messages, "LOCAL")
+        memory_after = next(
+            item["content"] for item in prepared
+            if item.get("role") == "system" and item.get("name") == "memory"
+        )
+
+        self.assertIn(protected, memory_after)
+        self.assertGreater(diag["output_size"], diag["safe_budget"])
+        self.assertTrue(any("arch_rules сохранены полностью" in item for item in diag["details"]))
+        self.assertTrue(any("final size:" in item for item in diag["details"]))
+
 if __name__ == "__main__":
     unittest.main()

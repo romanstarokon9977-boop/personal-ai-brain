@@ -706,28 +706,81 @@ def _head_tail_trim(text: str, max_chars: int) -> str:
 # Основной вход
 # ============================================================
 
-def _trim_memory_to_core(content: str) -> str:
-    """Ф2 (BUG#11/#43): Core Rules + хвост свежих фактов при дефиците бюджета.
-    Полный срез фактов заменён на Core + последние MEMORY_FACTS_TAIL символов
-    фактов (рез по границе строки): самые свежие факты — в конце — выживают."""
+def _trim_memory_to_core(content: str, max_chars: Optional[int] = None) -> str:
+    """Keep the complete arch_rules blocks; trim ordinary facts first.
+
+    If the protected memory block cannot fit max_chars, keep it intact.
+    The caller reports the over-budget condition instead of silently truncating
+    user-authored architecture rules.
+    """
     marker = "\nДополнительные релевантные факты:"
     if marker not in content:
         return content
-    notice = "\n[... более старые факты опущены CM ...]"
+
     idx = content.index(marker)
     core_part = content[:idx].rstrip()
-    facts_part = content[idx:]
-    if len(facts_part) <= MEMORY_FACTS_TAIL + len(marker) + len(notice):
-        return content
-    tail = facts_part[-MEMORY_FACTS_TAIL:]
-    nl = tail.find("\n")
-    if nl != -1:
-        tail = tail[nl + 1:]
-    else:
-        tail = tail.lstrip("\n")
-    if not tail.strip():
-        return core_part + marker + notice
-    return core_part + marker + notice + "\n" + tail.rstrip()
+    facts_part = content[idx + len(marker):].lstrip("\n")
+    blocks = []
+    current = []
+
+    # Memory entries may contain embedded newlines. A new "- [" line starts
+    # the next entry; all following lines remain part of the current entry.
+    for line in facts_part.splitlines():
+        if line.startswith("- ["):
+            if current:
+                blocks.append(current)
+            current = [line]
+        elif current:
+            current.append(line)
+    if current:
+        blocks.append(current)
+
+    protected = []
+    ordinary = []
+    for block in blocks:
+        first_line = block[0]
+        if first_line.startswith("- [arch_rules]") or first_line.startswith(
+            "- [недавнее: arch_rules]"
+        ):
+            protected.append("\n".join(block).rstrip())
+        else:
+            ordinary.append("\n".join(block).rstrip())
+
+    # Preserve the previous Core+tail behavior when there are no arch_rules.
+    if not protected:
+        notice = "\n[... более старые факты опущены CM ...]"
+        if len(facts_part) <= MEMORY_FACTS_TAIL + len(marker) + len(notice):
+            return content
+        tail = facts_part[-MEMORY_FACTS_TAIL:]
+        nl = tail.find("\n")
+        if nl != -1:
+            tail = tail[nl + 1:]
+        else:
+            tail = tail.lstrip("\n")
+        if not tail.strip():
+            return core_part + marker + notice
+        return core_part + marker + notice + "\n" + tail.rstrip()
+
+    notice = "[... второстепенные факты опущены CM; arch_rules сохранены полностью ...]"
+    result = core_part + marker + "\n" + notice + "\n" + "\n".join(protected)
+
+    if max_chars is None:
+        # Retain a small amount of the newest ordinary context when no budget
+        # was supplied by a caller.
+        for block in reversed(ordinary):
+            candidate = result + "\n" + block
+            if len(candidate) > len(result) + MEMORY_FACTS_TAIL:
+                break
+            result = candidate
+        return result
+
+    # Add newest ordinary entries only when each complete block fits.
+    for block in reversed(ordinary):
+        candidate = result + "\n" + block
+        if len(candidate) <= max_chars:
+            result = candidate
+
+    return result
 
 
 def prepare_context(
@@ -872,12 +925,21 @@ def prepare_context(
             c_str = m.get("content", "") or ""
             if m.get("role") == "system" and (m.get("name") == "memory" or "Контекст профиля и среды" in c_str):
                 orig_c_len = len(c_str)
-                core_only = _trim_memory_to_core(c_str)
+                other_size = current_size - _msg_size(m)
+                memory_content_budget = max(0, safe_budget - other_size - 50)
+                core_only = _trim_memory_to_core(c_str, memory_content_budget)
                 if len(core_only) < orig_c_len:
                     new_m = dict(m)
                     new_m["content"] = core_only
                     result_msgs[idx_m] = new_m
-                    details.append(f"trimmed memory to Core+tail ({orig_c_len} -> {len(core_only)} chars)")
+                    details.append(f"trimmed memory with protected rules ({orig_c_len} -> {len(core_only)} chars)")
+                if "arch_rules сохранены полностью" in core_only:
+                    details.append("arch_rules сохранены полностью")
+                    if len(core_only) > memory_content_budget:
+                        details.append(
+                            "protected memory block exceeds remaining LOCAL context budget "
+                            f"({len(core_only)} > {memory_content_budget}); arch_rules preserved intact"
+                        )
         current_size = _total_size(result_msgs)
 
     if current_size <= safe_budget:
@@ -901,7 +963,19 @@ def prepare_context(
     last_tool_set = _find_last_tool_pair_indices(result_msgs)
     for i, m in enumerate(result_msgs):
         content = m.get("content", "") or ""
-        if content and len(content) > profile.tool_result_max and i not in last_tool_set:
+        is_memory_context = (
+            m.get("role") == "system"
+            and (
+                m.get("name") == "memory"
+                or "Контекст профиля и среды" in content
+            )
+        )
+        if (
+            content
+            and len(content) > profile.tool_result_max
+            and i not in last_tool_set
+            and not is_memory_context
+        ):
             # Не ломаем JSON повторным head+tail — сохраняем как есть
             stripped_c = content.strip()
             if stripped_c.startswith(("{", "[")):
