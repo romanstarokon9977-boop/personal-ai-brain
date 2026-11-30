@@ -147,7 +147,7 @@ This section supersedes the older baseline above for current-head and device-evi
 |---|---|---|
 | G1 — Install/startup | Partial | Clean install, upgrade/restart and recovery drill on current main; verify diagnostics and no unintended data overwrite |
 | G2 — Memory/privacy | Partial | Synthetic save/update/archive/delete/backup/restore recovery matrix; interrupted migration and restore drills; log/secret review |
-| G3 — Task execution | Partial | End-to-end API/Gemini task path across denial, confirmation, timeout, malformed result, partial completion and rollback; LOCAL model tool-calling remains disabled |
+| G3 — Task execution | Partial | End-to-end API/Gemini task path across denial, confirmation, timeout, malformed result, partial completion and rollback; the LOCAL multi-step agent workflow remains disabled (adapter-level tool transport is not end-to-end acceptance) |
 | G4 — Routing/recovery | Implementation and CI coverage present; final release audit pending | Current-head full CI evidence and targeted provider failure/cooldown/fallback checks; no real provider credentials in CI |
 | G5 — MCP/external services | Local filesystem bridge integrated; general external runtime incomplete | Keep unconfigured servers disabled; any future adapter needs consent, least privilege, secret isolation, timeout and revocation tests |
 | G6 — Self-improvement | Controlled proposal workflow integrated | Verify proposal/event restart persistence and reviewed activation workflow; autonomous code deployment is intentionally not enabled |
@@ -157,7 +157,7 @@ This section supersedes the older baseline above for current-head and device-evi
 
 The following are not safe to enable merely to make a checklist appear complete:
 
-- LOCAL tool-calling must remain disabled until a bounded Qwen3/Termux tool-call benchmark proves schema adherence, permission enforcement, truthful postconditions, latency and safe failure behavior.
+- LOCAL multi-step agent execution must remain disabled until a bounded Qwen3/Termux tool-call benchmark proves schema adherence, permission enforcement, truthful postconditions, latency and safe failure behavior.
 - Automatic embedding integration must remain disabled until a separate port-8090 service, model artifact, license/checksum, Russian semantic benchmark, memory use and thermal behavior are validated on POCO F6. Existing chat servers on 8085/8088 must not be repurposed.
 - General external MCP runtime, signed/sandboxed module loading and autonomous code deployment are future capabilities, not implied by the current core release contract.
 
