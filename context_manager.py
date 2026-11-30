@@ -709,9 +709,9 @@ def _head_tail_trim(text: str, max_chars: int) -> str:
 def _trim_memory_to_core(content: str, max_chars: Optional[int] = None) -> str:
     """Keep the complete arch_rules blocks; trim ordinary facts first.
 
-    If protected architecture rules alone exceed max_chars, keep them intact.
+    If the protected memory block cannot fit max_chars, keep it intact.
     The caller reports the over-budget condition instead of silently truncating
-    user-authored rules.
+    user-authored architecture rules.
     """
     marker = "\nДополнительные релевантные факты:"
     if marker not in content:
@@ -937,8 +937,8 @@ def prepare_context(
                     details.append("arch_rules сохранены полностью")
                     if len(core_only) > memory_content_budget:
                         details.append(
-                            "protected arch_rules exceed remaining LOCAL context budget "
-                            f"({len(core_only)} > {memory_content_budget}); preserved intact"
+                            "protected memory block exceeds remaining LOCAL context budget "
+                            f"({len(core_only)} > {memory_content_budget}); arch_rules preserved intact"
                         )
         current_size = _total_size(result_msgs)
 
