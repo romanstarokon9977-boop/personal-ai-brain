@@ -124,3 +124,43 @@ write methods are enabled.
 This remains a device-acceptance candidate, not a release-accepted feature.
 POCO F6 browser/Termux loopback behavior, Android lifecycle and touch layout
 must be tested manually before release.
+
+
+## Current reconciliation — 2026-11-30
+
+This section supersedes the older baseline above for current-head and device-evidence claims. Historical PR references remain useful as implementation history, but the release status below is reconciled against `main` at `6ba0f83e4993c5659886a0bace002d98e959a21e`.
+
+### Current verified evidence
+
+- PR #133 is merged into `main` at `6ba0f83e4993c5659886a0bace002d98e959a21e`. Its change is test-only: staged synthetic LOCAL context regressions at 1,000, 2,500, 4,000 and 5,800 characters.
+- PR #133 CI passed before merge on the Python 3.11/3.14 matrix and Termux script validation. No post-merge workflow run for the merge commit was visible during this reconciliation; do not claim a post-merge run.
+- POCO F6 updated from `245502b4` to `6ba0f83e`, created a pre-update Git bundle, restarted successfully, reported private runtime storage ready, loaded 45 memory entries and started the MCP filesystem server.
+- On-device `python -m unittest -v test_local_context_performance` passed all 5 tests.
+- The focused device test does not replace full unittest discovery or `scripts/device_acceptance.py --require-main`.
+- A large synthetic Qwen3 request with 5,804 characters of synthetic memory timed out after 240 seconds. No private memory or external provider was used. This is a failed performance acceptance attempt, not evidence that the model cannot recall the protected rules.
+- A separate short synthetic Qwen3 live inference passed all nine architecture-rule checks, with 216 prompt tokens. It does not establish large-context performance.
+- The open draft PR #126 was closed as superseded, not merged. Its older Moral Core branch diverged from current `main`; the owner-authority controller and administrator-deflection regression coverage are already present in the current mainline.
+
+### Reconciled release-gate status
+
+| Gate | Current status | Evidence still required |
+|---|---|---|
+| G1 — Install/startup | Partial | Clean install, upgrade/restart and recovery drill on current main; verify diagnostics and no unintended data overwrite |
+| G2 — Memory/privacy | Partial | Synthetic save/update/archive/delete/backup/restore recovery matrix; interrupted migration and restore drills; log/secret review |
+| G3 — Task execution | Partial | End-to-end API/Gemini task path across denial, confirmation, timeout, malformed result, partial completion and rollback; LOCAL model tool-calling remains disabled |
+| G4 — Routing/recovery | Implementation and CI coverage present; final release audit pending | Current-head full CI evidence and targeted provider failure/cooldown/fallback checks; no real provider credentials in CI |
+| G5 — MCP/external services | Local filesystem bridge integrated; general external runtime incomplete | Keep unconfigured servers disabled; any future adapter needs consent, least privilege, secret isolation, timeout and revocation tests |
+| G6 — Self-improvement | Controlled proposal workflow integrated | Verify proposal/event restart persistence and reviewed activation workflow; autonomous code deployment is intentionally not enabled |
+| G7 — POCO F6 | Partial | Full device acceptance, RAM/thermal/long-session checks, embedding endpoint validation and recovery drills |
+
+### Scope decisions required before implementation
+
+The following are not safe to enable merely to make a checklist appear complete:
+
+- LOCAL tool-calling must remain disabled until a bounded Qwen3/Termux tool-call benchmark proves schema adherence, permission enforcement, truthful postconditions, latency and safe failure behavior.
+- Automatic embedding integration must remain disabled until a separate port-8090 service, model artifact, license/checksum, Russian semantic benchmark, memory use and thermal behavior are validated on POCO F6. Existing chat servers on 8085/8088 must not be repurposed.
+- General external MCP runtime, signed/sandboxed module loading and autonomous code deployment are future capabilities, not implied by the current core release contract.
+
+### Current release decision
+
+**NOT RELEASE-READY.** The current mainline and focused device regression are healthy, but G1, G2, G3 and G7 still require recorded acceptance evidence. G5's general external-service runtime and several roadmap 8–9 items are deferred capabilities rather than prerequisites for the minimal local assistant release. Do not describe Brain as a fully offline autonomous agent or as fully production-ready.
