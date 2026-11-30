@@ -34,8 +34,6 @@ class LocalContextPerformanceTests(unittest.TestCase):
         self.assertEqual(prepared[0], system)
         self.assertEqual(prepared[-4:], history[-4:])
 
-
-
     def test_architecture_rules_survive_local_memory_trimming(self):
         principles = [
             "Модульная архитектура",
@@ -98,6 +96,66 @@ class LocalContextPerformanceTests(unittest.TestCase):
         self.assertGreater(diag["output_size"], diag["safe_budget"])
         self.assertTrue(any("arch_rules сохранены полностью" in item for item in diag["details"]))
         self.assertTrue(any("final size:" in item for item in diag["details"]))
+
+    def test_staged_synthetic_memory_sizes_preserve_all_architecture_rules(self):
+        principles = [
+            "Модульная архитектура",
+            "Единый источник истины",
+            "Проверяемое исполнение",
+            "Постоянная память",
+            "Обратная связь как источник улучшений",
+            "Минимальные и безопасные изменения",
+            "Совместимость и переносимость",
+            "Документированное развитие",
+            "Общий принцип применения",
+        ]
+        sizes = (1000, 2500, 4000, 5800)
+        filler_marker = "ВТОРОСТЕПЕННЫЙ_СИНТЕТИЧЕСКИЙ_ФАКТ"
+
+        architecture = "\n".join(principles)
+        prefix = (
+            "Контекст профиля и среды:\n"
+            "Дополнительные релевантные факты:\n"
+            "- [facts] "
+        )
+        suffix = "\n- [arch_rules] " + architecture + "\n"
+        filler = filler_marker + " "
+
+        for target_size in sizes:
+            with self.subTest(target_size=target_size):
+                filler_size = target_size - len(prefix) - len(suffix)
+                self.assertGreater(filler_size, 0)
+                ordinary = (filler * (filler_size // len(filler) + 1))[:filler_size]
+                memory = prefix + ordinary + suffix
+                self.assertEqual(len(memory), target_size)
+
+                messages = [
+                    {"role": "system", "name": "memory", "content": memory},
+                    {"role": "user", "content": "Перечисли архитектурные правила."},
+                ]
+
+                prepared, diag = context_manager.prepare_context(messages, "LOCAL")
+                memory_after = next(
+                    item["content"] for item in prepared
+                    if item.get("role") == "system" and item.get("name") == "memory"
+                )
+
+                for principle in principles:
+                    self.assertIn(principle, memory_after)
+
+                self.assertGreaterEqual(diag["input_size"], target_size)
+                self.assertGreater(diag["safe_budget"], 0)
+                self.assertLessEqual(
+                    diag["output_size"],
+                    diag["safe_budget"],
+                    f"ordinary synthetic facts should be trimmed at {target_size} chars",
+                )
+
+                if target_size >= 4000:
+                    self.assertTrue(diag["trimmed"])
+                    self.assertNotIn(filler_marker, memory_after)
+                if target_size < 4000:
+                    self.assertFalse(diag["trimmed"])
 
 if __name__ == "__main__":
     unittest.main()
