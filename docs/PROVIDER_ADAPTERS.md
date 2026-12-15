@@ -11,15 +11,17 @@ legacy Brain response fields (answer, model, provider, time and tool_calls).
 |---|---|---:|---:|---:|---:|
 | API | OpenRouter | No | Yes | Not guaranteed | No |
 | GEMINI | Gemini | No | Yes | Not guaranteed | No |
-| LOCAL | llama.cpp | Yes | Yes | No | No |
+| LOCAL | llama.cpp | Yes | Transport only; execution disabled | No | No |
 
 Capabilities describe adapter transport, not end-to-end product acceptance.
 The LOCAL adapter can forward a `tools` schema and normalize returned
-`tool_calls`, but Brain's multi-step task runner deliberately rejects LOCAL
-routes today. Therefore LOCAL tool transport must not be described as a
-supported offline agent until the full permission, postcondition, latency and
-POCO F6 acceptance path passes. Capabilities do not guarantee that every model
-exposed by a provider supports every capability. This layer does not yet define
+`tool_calls` at the adapter boundary. This does not mean that Brain executes
+those calls: `run_with_tools()` deliberately sends LOCAL requests with
+`tools=None`, and the multi-step task runner rejects LOCAL routes before task
+or tool execution. LOCAL tool execution remains disabled until a separately
+approved implementation passes permission, postcondition, latency and POCO F6
+acceptance tests. Capabilities do not guarantee that every model exposed by a
+provider supports every capability. This layer does not yet define
 provider-independent streaming or image transport.
 
 ## Normalized errors
