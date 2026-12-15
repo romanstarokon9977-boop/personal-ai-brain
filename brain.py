@@ -6931,6 +6931,11 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
         ]
         if not tools_for_api:
             return False, {"error": "LOCAL_TOOL_PILOT_NOT_AVAILABLE"}
+        tools_for_api = [{"type": "function", "function": {
+            "name": "git_inspect", "description": "Read repository status only",
+            "parameters": {"type": "object", "properties": {
+                "operation": {"type": "string", "enum": ["status"]}},
+                "required": ["operation"], "additionalProperties": False}}}]
     visible_tool_names = {
         item.get("function", {}).get("name")
         for item in tools_for_api
@@ -7232,13 +7237,13 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
         ok, first = controller_execute(route, working_messages, tools=tools_for_api)
         if not ok:
             return False, first
-        native_calls = first.get("tool_calls") or []
-        if not native_calls:
-            return True, first
+        native_calls = first.get("tool_calls")
+        if native_calls is None or native_calls == []:
+            return False, {"error": "LOCAL_TOOL_PILOT_NO_CALL"}
         if not isinstance(native_calls, list) or len(native_calls) != 1:
             return False, {"error": "LOCAL_TOOL_PILOT_CALL_COUNT_REJECTED"}
         call = native_calls[0]
-        if not isinstance(call, dict) or not isinstance(call.get("function"), dict):
+        if not isinstance(call, dict) or not isinstance(call.get("function"), dict) or not isinstance(call.get("id"), str) or not call["id"].strip() or call.get("type", "function") != "function":
             return False, {"error": "LOCAL_TOOL_PILOT_INVALID_CALL"}
         fn = call["function"]
         if fn.get("name") not in allowed_tool_names:
@@ -7250,7 +7255,7 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
             params = json.loads(raw)
         except (ValueError, TypeError):
             return False, {"error": "LOCAL_TOOL_PILOT_INVALID_ARGUMENTS"}
-        if not isinstance(params, dict) or set(params) != {"operation"} or params["operation"] not in ("status", "diff", "log", "show"):
+        if not isinstance(params, dict) or set(params) != {"operation"} or params["operation"] != "status":
             return False, {"error": "LOCAL_TOOL_PILOT_INVALID_ARGUMENTS"}
         # Preserve the shared Owner Authority, Tool Bridge, Goal Verifier and audit.
         content_text = _process_tool_call(call, 1, append_to_context=False)
@@ -7263,10 +7268,10 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
                 + "\nСформируй итоговый ответ обычным текстом без новых инструментов.",
         })
         if last_tool_result_data and last_tool_result_data.get("ok") is not True:
-            return True, _guard_final_answer(first)
+            return False, {"error": "LOCAL_TOOL_PILOT_UNVERIFIED", "model_answer_suppressed": True}
         verified = last_tool_result_data.get("goal_verification") if last_tool_result_data else None
         if not isinstance(verified, dict) or verified.get("status") != "PASS":
-            return True, _guard_final_answer(first)
+            return False, {"error": "LOCAL_TOOL_PILOT_UNVERIFIED", "model_answer_suppressed": True}
         ok_final, final = controller_execute(route, working_messages, tools=None)
         if not ok_final:
             return False, final
