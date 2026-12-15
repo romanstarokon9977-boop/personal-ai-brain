@@ -7195,6 +7195,9 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
             "error": tool_result.get("error"),
             "error_code": tool_result.get("error_code"),
             "goal_verification": goal_verification,
+            "audit_ok": _audit_result.get("ok") is True,
+            "audit_event_id": _audit_result.get("event_id"),
+            "tool_elapsed_ms": _elapsed_ms,
         }
         if isinstance(goal_verification, dict):
             _goal_status = goal_verification.get("status", "UNCERTAIN")
@@ -7234,7 +7237,10 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
 
     if local_pilot:
         # One native call, one bounded result, one final text request, no retry.
+        import time as _pilot_time
+        _pilot_start = _pilot_time.monotonic()
         ok, first = controller_execute(route, working_messages, tools=tools_for_api)
+        _first_ms = round((_pilot_time.monotonic() - _pilot_start) * 1000)
         if not ok:
             return False, first
         native_calls = first.get("tool_calls")
@@ -7259,6 +7265,8 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
             return False, {"error": "LOCAL_TOOL_PILOT_INVALID_ARGUMENTS"}
         # Preserve the shared Owner Authority, Tool Bridge, Goal Verifier and audit.
         content_text = _process_tool_call(call, 1, append_to_context=False)
+        if not last_tool_result_data or not last_tool_result_data.get("audit_ok") or not last_tool_result_data.get("audit_event_id"):
+            return False, {"error": "LOCAL_TOOL_PILOT_AUDIT_FAILED", "model_answer_suppressed": True}
         result_text = str(content_text)[:LOCAL_TOOL_RESULT_MAX_CHARS]
         # This final LOCAL request uses plain chat messages: never forward a
         # dangling tool_call without a matching tool-role message to llama.cpp.
@@ -7272,11 +7280,21 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
         verified = last_tool_result_data.get("goal_verification") if last_tool_result_data else None
         if not isinstance(verified, dict) or verified.get("status") != "PASS":
             return False, {"error": "LOCAL_TOOL_PILOT_UNVERIFIED", "model_answer_suppressed": True}
+        _final_start = _pilot_time.monotonic()
         ok_final, final = controller_execute(route, working_messages, tools=None)
+        _final_ms = round((_pilot_time.monotonic() - _final_start) * 1000)
         if not ok_final:
             return False, final
         if final.get("tool_calls") or try_parse_xml_tool_request(final.get("answer") or "") or try_parse_local_tool_request(final.get("answer") or ""):
             return False, {"error": "LOCAL_TOOL_PILOT_FINAL_CALL_REJECTED"}
+        final = dict(final)
+        final["local_pilot_evidence"] = {
+            "audit_event_id": last_tool_result_data["audit_event_id"],
+            "goal_status": "PASS",
+            "first_request_ms": _first_ms,
+            "tool_elapsed_ms": last_tool_result_data["tool_elapsed_ms"],
+            "final_request_ms": _final_ms,
+        }
         return True, _guard_final_answer(final)
 
     for iteration in range(1, TOOL_BRIDGE_MAX_ITERATIONS + 1):
