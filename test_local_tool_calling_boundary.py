@@ -125,9 +125,7 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
         ):
             decision = guard.return_value
             decision.legacy_decision = "AUTO"
-            decision.outcome = brain.owner_authority_controller.Outcome.APPROVED if hasattr(
-                brain.owner_authority_controller.Outcome, "APPROVED"
-            ) else "APPROVED"
+            decision.outcome = brain.owner_authority_controller.Outcome.ALLOW
             result = brain.run_with_tools(
                 route, messages, enable_local_tool_pilot=True
             )
