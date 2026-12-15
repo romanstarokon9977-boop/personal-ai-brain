@@ -140,6 +140,7 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
         self.assertEqual(len(checks), 1)
         self.assertEqual(len(guards), 1)
         self.assertEqual([x["function"]["name"] for x in requests[0][2]], ["git_inspect"])
+        self.assertEqual(requests[0][2][0]["function"]["parameters"]["properties"]["operation"]["enum"], ["status"])
         self.assertIsNone(requests[1][2])
         self.assertIn("## main", requests[1][1][-1]["content"])
 
@@ -159,7 +160,7 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
 
     def test_pilot_rejects_invalid_json_non_object_and_extra_parameters(self):
         for arguments in ("{oops", "[]", '{"operation":"status","command":"rm -rf x"}',
-                          '{"operation":"destructive"}'):
+                          '{"operation":"destructive"}', '{"operation":"diff"}', '{"operation":"log"}', '{"operation":"show"}'):
             with self.subTest(arguments=arguments):
                 (ok, result), requests, checks, _ = self._pilot([self._pilot_call(arguments=arguments)])
                 self.assertFalse(ok)
@@ -175,10 +176,24 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
         (ok, result), requests, checks, _ = self._pilot(
             [self._pilot_call()], tool_result=failed
         )
-        self.assertTrue(ok)
+        self.assertFalse(ok)
         self.assertTrue(result.get("model_answer_suppressed"))
         self.assertEqual(len(requests), 1)
         self.assertEqual(len(checks), 1)
+
+    def test_pilot_missing_verification_fails_closed(self):
+        (ok, result), requests, checks, _ = self._pilot(
+            [self._pilot_call()], tool_result={"ok": True, "result": "unverified"}
+        )
+        self.assertFalse(ok)
+        self.assertEqual(result["error"], "LOCAL_TOOL_PILOT_UNVERIFIED")
+        self.assertEqual(len(requests), 1)
+
+    def test_pilot_missing_call_fails_closed(self):
+        (ok, result), requests, checks, _ = self._pilot([])
+        self.assertFalse(ok)
+        self.assertEqual(result["error"], "LOCAL_TOOL_PILOT_NO_CALL")
+        self.assertEqual(checks, [])
 
     def test_pilot_rejects_final_tool_proposal(self):
         (ok, result), requests, checks, _ = self._pilot(
