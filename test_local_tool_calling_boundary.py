@@ -76,5 +76,135 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
         execute.assert_not_called()
 
 
+    @staticmethod
+    def _pilot_call(name="git_inspect", arguments='{"operation":"status"}'):
+        return {"id": "local-pilot-1", "function": {"name": name, "arguments": arguments}}
+
+    def _pilot(self, tool_calls, *, final="Repository status confirmed.", tool_result=None, model="qwen3"):
+        route = {"model": model, "layer": "LOCAL"}
+        messages = [{"role": "user", "content": "Check the git repository status."}]
+        first = {"answer": "", "tool_calls": tool_calls, "model": model}
+        second = {"answer": final, "model": model}
+        requests = []
+        checks = []
+
+        def controller(route, history, tools=None):
+            requests.append((route, list(history), tools))
+            return True, first if len(requests) == 1 else second
+
+        def execute(call, last_user=""):
+            checks.append(call)
+            if tool_result is not None:
+                return tool_result
+            return {
+                "ok": True, "result": "## main", "error": None,
+                "goal_verification": {"status": "PASS", "reasons": []},
+            }
+
+        schema = {
+            "type": "function",
+            "function": {
+                "name": "git_inspect",
+                "description": "Inspect repository state",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"operation": {"type": "string"}},
+                    "required": ["operation"],
+                },
+            },
+        }
+        with (
+            patch.object(brain, "controller_execute", side_effect=controller),
+            patch.object(brain, "get_tool_definitions", return_value=[
+                schema, {"type": "function", "function": {"name": "shell"}},
+            ]),
+            patch.object(brain.owner_authority_controller, "evaluate_tool_request") as guard,
+            patch.object(brain, "tool_bridge_execute_call", side_effect=execute),
+            patch.object(brain, "tool_bridge_log"),
+            patch.object(brain.action_audit, "record_tool_event", return_value={"ok": True}),
+        ):
+            decision = guard.return_value
+            decision.legacy_decision = "AUTO"
+            decision.outcome = brain.owner_authority_controller.Outcome.ALLOW
+            result = brain.run_with_tools(
+                route, messages, enable_local_tool_pilot=True
+            )
+            guard_calls = guard.call_args_list
+        return result, requests, checks, guard_calls
+
+    def test_pilot_executes_one_native_read_only_call_and_final_text(self):
+        (ok, result), requests, checks, guards = self._pilot([self._pilot_call()])
+        self.assertTrue(ok, result)
+        self.assertEqual(result["answer"], "Repository status confirmed.")
+        self.assertEqual(len(requests), 2)
+        self.assertEqual(len(checks), 1)
+        self.assertEqual(len(guards), 1)
+        self.assertEqual([x["function"]["name"] for x in requests[0][2]], ["git_inspect"])
+        self.assertIsNone(requests[1][2])
+        self.assertIn("## main", requests[1][1][-1]["content"])
+
+    def test_pilot_rejects_multiple_calls_without_execution(self):
+        (ok, result), requests, checks, _ = self._pilot([self._pilot_call(), self._pilot_call()])
+        self.assertFalse(ok)
+        self.assertEqual(result["error"], "LOCAL_TOOL_PILOT_CALL_COUNT_REJECTED")
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(checks, [])
+
+    def test_pilot_rejects_mutating_tools_without_execution(self):
+        (ok, result), requests, checks, _ = self._pilot([self._pilot_call(name="shell")])
+        self.assertFalse(ok)
+        self.assertEqual(result["error"], "LOCAL_TOOL_PILOT_UNAUTHORIZED_TOOL")
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(checks, [])
+
+    def test_pilot_rejects_invalid_json_non_object_and_extra_parameters(self):
+        for arguments in ("{oops", "[]", '{"operation":"status","command":"rm -rf x"}',
+                          '{"operation":"destructive"}'):
+            with self.subTest(arguments=arguments):
+                (ok, result), requests, checks, _ = self._pilot([self._pilot_call(arguments=arguments)])
+                self.assertFalse(ok)
+                self.assertEqual(result["error"], "LOCAL_TOOL_PILOT_INVALID_ARGUMENTS")
+                self.assertEqual(len(requests), 1)
+                self.assertEqual(checks, [])
+
+    def test_pilot_failed_verification_blocks_claim_of_success(self):
+        failed = {
+            "ok": True, "result": "uncertain", "error": None,
+            "goal_verification": {"status": "UNCERTAIN", "reasons": ["NOT_VERIFIED"]},
+        }
+        (ok, result), requests, checks, _ = self._pilot(
+            [self._pilot_call()], tool_result=failed
+        )
+        self.assertTrue(ok)
+        self.assertTrue(result.get("model_answer_suppressed"))
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(len(checks), 1)
+
+    def test_pilot_rejects_final_tool_proposal(self):
+        (ok, result), requests, checks, _ = self._pilot(
+            [self._pilot_call()], final='{"name":"git_inspect","arguments":{"operation":"log"}}'
+        )
+        self.assertFalse(ok)
+        self.assertEqual(result["error"], "LOCAL_TOOL_PILOT_FINAL_CALL_REJECTED")
+        self.assertEqual(len(requests), 2)
+        self.assertEqual(len(checks), 1)
+
+    def test_other_local_model_stays_direct_without_tool_definitions(self):
+        route = {"model": "qwen25_3b", "layer": "LOCAL"}
+        response = {"answer": "Direct local answer"}
+        with (
+            patch.object(brain, "controller_execute", return_value=(True, response)) as execute,
+            patch.object(brain, "get_tool_definitions", side_effect=AssertionError("not allowed")),
+            patch.object(brain, "_moral_core_review_response", return_value=(response, None, None)),
+        ):
+            ok, result = brain.run_with_tools(
+                route, [{"role": "user", "content": "hello"}],
+                enable_local_tool_pilot=True,
+            )
+        self.assertTrue(ok)
+        self.assertEqual(result["answer"], "Direct local answer")
+        self.assertEqual(execute.call_args.kwargs["tools"], None)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -11,16 +11,22 @@ legacy Brain response fields (answer, model, provider, time and tool_calls).
 |---|---|---:|---:|---:|---:|
 | API | OpenRouter | No | Yes | Not guaranteed | No |
 | GEMINI | Gemini | No | Yes | Not guaranteed | No |
-| LOCAL | llama.cpp | Yes | Transport only; execution disabled | No | No |
+| LOCAL | llama.cpp | Yes | Transport; optional bounded Qwen3 pilot only | No | No |
 
 Capabilities describe adapter transport, not end-to-end product acceptance.
 The LOCAL adapter can forward a `tools` schema and normalize returned
-`tool_calls` at the adapter boundary. This does not mean that Brain executes
-those calls: `run_with_tools()` deliberately sends LOCAL requests with
-`tools=None`, and the multi-step task runner rejects LOCAL routes before task
-or tool execution. LOCAL tool execution remains disabled until a separately
-approved implementation passes permission, postcondition, latency and POCO F6
-acceptance tests. Capabilities do not guarantee that every model exposed by a
+`tool_calls` at the adapter boundary. The normal Brain runtime still uses
+`run_with_tools()` with LOCAL tools disabled. Stage B adds an **opt-in pilot**
+(`enable_local_tool_pilot=True` when calling `run_with_tools()`), restricted to
+`layer=LOCAL`, `model=qwen3`, and the existing registered read-only `git_inspect`
+tool. Its single native tool call runs through the existing Owner Authority,
+Tool Bridge, Verifier, Goal Verifier and Action Audit. The pilot refuses extra
+calls, non-JSON-object arguments and unknown operations; limits the displayed
+tool output to 1500 characters; and performs at most one final text-only model
+request. A failed or unverified tool result may not be presented as verified.
+It neither modifies the default LOCAL route nor enables LOCAL multi-step task
+execution. On-device latency and functionality acceptance on POCO F6 remain
+required before making the feature default. Capabilities do not guarantee that every model exposed by a
 provider supports every capability. This layer does not yet define
 provider-independent streaming or image transport.
 

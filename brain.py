@@ -6233,6 +6233,8 @@ def controller_is_local_enabled():
 
 TOOL_BRIDGE_MAX_ITERATIONS = 5
 LOCAL_TOOL_RESULT_MAX_CHARS = 1500
+LOCAL_TOOL_CALLING_SAFE_NAMES = frozenset({"git_inspect"})  # Stage B: read-only pilot
+
 API_TOOL_RESULT_EMERGENCY_MAX = 50000  # Аварийный предел; нормальное сокращение — через Context Manager
 
 
@@ -6868,16 +6870,16 @@ def _moral_core_review_response(route, messages, model_result, tools=None):
 
 
 def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _tool_results=None,
-                   allowed_tool_names=None, before_tool_call=None):
+                   allowed_tool_names=None, before_tool_call=None,
+                   enable_local_tool_pilot=False):
     """Выполняет запрос к модели с поддержкой Tool Calling.
 
     API/GEMINI - нативный OpenAI-совместимый tool calling
     (message.tool_calls) с последующей проверкой разрешений и результатов.
-    LOCAL - только обычный ответ без инструментов. Адаптер LOCAL может
-    передавать tool schemas и нормализовать tool_calls на транспортном
-    уровне, но этот исполнитель намеренно не передаёт инструменты LOCAL.
-    LOCAL multi-step/tool execution остаётся отключённым до отдельной
-    проверки безопасности, производительности и приёмки устройства.
+    LOCAL - по умолчанию обычный ответ без инструментов. Отдельный
+    явно включённый pilot разрешает только qwen3 + git_inspect с одним
+    нативным tool_calls, проверкой полномочий, верификацией и аудитом.
+    Многошаговое исполнение LOCAL остаётся отключённым.
 
     Для поддерживаемых удалённых маршрутов цикл: запрос → проверка и
     выполнение разрешённого вызова → возврат результата модели → повтор
@@ -6898,7 +6900,12 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
     layer = route.get("layer")
     working_messages = list(messages)
 
-    if layer == "LOCAL":
+    local_pilot = (
+        layer == "LOCAL"
+        and enable_local_tool_pilot is True
+        and route.get("model") == "qwen3"
+    )
+    if layer == "LOCAL" and not local_pilot:
         # LOCAL: Tool Calling отключён — железо телефона не тянет
         # промпт+результат инструмента в разумное время (LOCAL_TIMEOUT).
         # LOCAL работает как обычный чат, без инструментов.
@@ -6914,6 +6921,16 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
         return local_ok, local_result
 
     tools_for_api = get_tool_definitions()
+    if local_pilot:
+        # Narrow the offer before model dispatch; no shell, files, MCP or writes.
+        tools_for_api = [
+            item for item in tools_for_api
+            if isinstance(item, dict)
+            and isinstance(item.get("function"), dict)
+            and item["function"].get("name") in LOCAL_TOOL_CALLING_SAFE_NAMES
+        ]
+        if not tools_for_api:
+            return False, {"error": "LOCAL_TOOL_PILOT_NOT_AVAILABLE"}
     visible_tool_names = {
         item.get("function", {}).get("name")
         for item in tools_for_api
@@ -6932,6 +6949,11 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
         and isinstance(item.get("function"), dict)
         and item.get("function", {}).get("name") in allowed_tool_names
     ]
+
+    if local_pilot:
+        allowed_tool_names = set(allowed_tool_names) & LOCAL_TOOL_CALLING_SAFE_NAMES
+        if not allowed_tool_names:
+            return False, {"error": "LOCAL_TOOL_PILOT_NOT_AVAILABLE"}
 
     last_tool_result = None
     last_tool_result_data = None
@@ -7204,6 +7226,53 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
                     "content": api_text,
                 })
         return content_text
+
+    if local_pilot:
+        # One native call, one bounded result, one final text request, no retry.
+        ok, first = controller_execute(route, working_messages, tools=tools_for_api)
+        if not ok:
+            return False, first
+        native_calls = first.get("tool_calls") or []
+        if not native_calls:
+            return True, first
+        if not isinstance(native_calls, list) or len(native_calls) != 1:
+            return False, {"error": "LOCAL_TOOL_PILOT_CALL_COUNT_REJECTED"}
+        call = native_calls[0]
+        if not isinstance(call, dict) or not isinstance(call.get("function"), dict):
+            return False, {"error": "LOCAL_TOOL_PILOT_INVALID_CALL"}
+        fn = call["function"]
+        if fn.get("name") not in allowed_tool_names:
+            return False, {"error": "LOCAL_TOOL_PILOT_UNAUTHORIZED_TOOL"}
+        raw = fn.get("arguments")
+        if not isinstance(raw, str) or len(raw) > 1024:
+            return False, {"error": "LOCAL_TOOL_PILOT_INVALID_ARGUMENTS"}
+        try:
+            params = json.loads(raw)
+        except (ValueError, TypeError):
+            return False, {"error": "LOCAL_TOOL_PILOT_INVALID_ARGUMENTS"}
+        if not isinstance(params, dict) or set(params) != {"operation"} or params["operation"] not in ("status", "diff", "log", "show"):
+            return False, {"error": "LOCAL_TOOL_PILOT_INVALID_ARGUMENTS"}
+        # Preserve the shared Owner Authority, Tool Bridge, Goal Verifier and audit.
+        content_text = _process_tool_call(call, 1, append_to_context=False)
+        result_text = str(content_text)[:LOCAL_TOOL_RESULT_MAX_CHARS]
+        # This final LOCAL request uses plain chat messages: never forward a
+        # dangling tool_call without a matching tool-role message to llama.cpp.
+        working_messages.append({
+            "role": "user",
+            "content": "[ПРОВЕРЕННЫЙ РЕЗУЛЬТАТ ИНСТРУМЕНТА]: " + result_text
+                + "\nСформируй итоговый ответ обычным текстом без новых инструментов.",
+        })
+        if last_tool_result_data and last_tool_result_data.get("ok") is not True:
+            return True, _guard_final_answer(first)
+        verified = last_tool_result_data.get("goal_verification") if last_tool_result_data else None
+        if not isinstance(verified, dict) or verified.get("status") != "PASS":
+            return True, _guard_final_answer(first)
+        ok_final, final = controller_execute(route, working_messages, tools=None)
+        if not ok_final:
+            return False, final
+        if final.get("tool_calls") or try_parse_xml_tool_request(final.get("answer") or "") or try_parse_local_tool_request(final.get("answer") or ""):
+            return False, {"error": "LOCAL_TOOL_PILOT_FINAL_CALL_REJECTED"}
+        return True, _guard_final_answer(final)
 
     for iteration in range(1, TOOL_BRIDGE_MAX_ITERATIONS + 1):
         logging.info(f"[TOOL_BRIDGE] iter {iteration}/{TOOL_BRIDGE_MAX_ITERATIONS} → calling model ({route.get('model', '?')})")
