@@ -80,7 +80,7 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
     def _pilot_call(name="git_inspect", arguments='{"operation":"status"}'):
         return {"id": "local-pilot-1", "function": {"name": name, "arguments": arguments}}
 
-    def _pilot(self, tool_calls, *, final="Repository status confirmed.", tool_result=None, model="qwen3"):
+    def _pilot(self, tool_calls, *, final="Repository status confirmed.", tool_result=None, model="qwen3", audit_ok=True):
         route = {"model": model, "layer": "LOCAL"}
         messages = [{"role": "user", "content": "Check the git repository status."}]
         first = {"answer": "", "tool_calls": tool_calls, "model": model}
@@ -121,7 +121,7 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
             patch.object(brain.owner_authority_controller, "evaluate_tool_request") as guard,
             patch.object(brain, "tool_bridge_execute_call", side_effect=execute),
             patch.object(brain, "tool_bridge_log"),
-            patch.object(brain.action_audit, "record_tool_event", return_value={"ok": True}),
+            patch.object(brain.action_audit, "record_tool_event", return_value={"ok": audit_ok, "event_id": "synthetic-audit-id" if audit_ok else None}),
         ):
             decision = guard.return_value
             decision.legacy_decision = "AUTO"
@@ -136,6 +136,8 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
         (ok, result), requests, checks, guards = self._pilot([self._pilot_call()])
         self.assertTrue(ok, result)
         self.assertEqual(result["answer"], "Repository status confirmed.")
+        self.assertEqual(result["local_pilot_evidence"]["audit_event_id"], "synthetic-audit-id")
+        self.assertEqual(result["local_pilot_evidence"]["goal_status"], "PASS")
         self.assertEqual(len(requests), 2)
         self.assertEqual(len(checks), 1)
         self.assertEqual(len(guards), 1)
@@ -178,6 +180,13 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
         )
         self.assertFalse(ok)
         self.assertTrue(result.get("model_answer_suppressed"))
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(len(checks), 1)
+
+    def test_pilot_audit_failure_blocks_final_generation(self):
+        (ok, result), requests, checks, _ = self._pilot([self._pilot_call()], audit_ok=False)
+        self.assertFalse(ok)
+        self.assertEqual(result["error"], "LOCAL_TOOL_PILOT_AUDIT_FAILED")
         self.assertEqual(len(requests), 1)
         self.assertEqual(len(checks), 1)
 
