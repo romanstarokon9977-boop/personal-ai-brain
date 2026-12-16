@@ -226,8 +226,9 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
         (ok, result), requests, checks, _ = self._pilot([self._pilot_call()], audit_ok=False)
         self.assertFalse(ok)
         self.assertEqual(result["error"], "LOCAL_TOOL_PILOT_AUDIT_FAILED")
-        self.assertEqual(len(requests), 1)
-        self.assertEqual(len(checks), 1)
+        self.assertEqual(len(requests), 0)
+        self.assertEqual(len(checks), 0)
+        self.assertEqual([x.kwargs["stage"] for x in self._last_pilot_audit_calls], ["START", "END"])
 
     def test_pilot_missing_verification_fails_closed(self):
         (ok, result), requests, checks, _ = self._pilot(
