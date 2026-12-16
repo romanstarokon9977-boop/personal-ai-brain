@@ -396,6 +396,8 @@ def record_tool_event(
     *,
     kind: str = "tool_execution",
     path: Optional[str] = None,
+    cycle_id: Optional[str] = None,
+    stage: Optional[str] = None,
 ) -> dict:
     """Append a bounded, hash-chained metadata-only event."""
     if not isinstance(tool_name, str) or not tool_name.strip():
@@ -404,6 +406,22 @@ def record_tool_event(
         isinstance(elapsed_ms, bool) or not isinstance(elapsed_ms, int) or elapsed_ms < 0
     ):
         elapsed_ms = None
+
+    # Optional bounded metadata; legacy schema-1 records remain valid.
+    # No prompts, arguments, or tool outputs belong in the audit trail.
+    if cycle_id is not None and (
+        not isinstance(cycle_id, str)
+        or not re.fullmatch(r"[0-9a-f]{32}", cycle_id)
+    ):
+        return {"ok": False, "error": "INVALID_CYCLE_ID"}
+    allowed_stages = {
+        "START", "MODEL_REQUEST", "CALL_VALIDATED", "TOOL_EXECUTION",
+        "VERIFICATION", "FINAL_RESPONSE", "END",
+    }
+    if stage is not None and stage not in allowed_stages:
+        return {"ok": False, "error": "INVALID_CYCLE_STAGE"}
+    if stage is not None and cycle_id is None:
+        return {"ok": False, "error": "MISSING_CYCLE_ID"}
 
     event = {
         "schema": 1,
@@ -418,6 +436,11 @@ def record_tool_event(
         "error_code": _error_code(error_code) if error_code else None,
         "elapsed_ms": elapsed_ms,
     }
+
+    if cycle_id is not None:
+        event["cycle_id"] = cycle_id
+    if stage is not None:
+        event["stage"] = stage
 
     try:
         target = os.path.abspath(path or _DEFAULT_PATH)

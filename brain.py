@@ -6960,6 +6960,11 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
         if not allowed_tool_names:
             return False, {"error": "LOCAL_TOOL_PILOT_NOT_AVAILABLE"}
 
+    pilot_cycle_id = None
+    if local_pilot:
+        import uuid as _pilot_uuid
+        pilot_cycle_id = _pilot_uuid.uuid4().hex
+
     last_tool_result = None
     last_tool_result_data = None
     moral_review_meta = None
@@ -7185,6 +7190,7 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
             outcome="SUCCESS" if tool_result.get("ok") is True else "FAILED",
             error_code="TOOL_EXECUTION_FAILED" if tool_result.get("ok") is not True else None,
             elapsed_ms=_elapsed_ms,
+            **({"cycle_id": pilot_cycle_id, "stage": "TOOL_EXECUTION"} if local_pilot else {}),
         )
         if not _audit_result.get("ok"):
             logging.warning("[ACTION_AUDIT] event write failed: %s", _audit_result.get("error", "UNKNOWN"))
@@ -7198,6 +7204,9 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
             "audit_ok": _audit_result.get("ok") is True,
             "audit_event_id": _audit_result.get("event_id"),
             "tool_elapsed_ms": _elapsed_ms,
+            "audit_decision": _audit_decision,
+            "audit_permission": _audit_permission,
+            "audit_reason": _audit_reason,
         }
         if isinstance(goal_verification, dict):
             _goal_status = goal_verification.get("status", "UNCERTAIN")
@@ -7236,64 +7245,150 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
         return content_text
 
     if local_pilot:
-        # One native call, one bounded result, one final text request, no retry.
+        # Privacy-preserving append-only cycle. Each stage must be durable
+        # before proceeding; absent evidence fails closed.
         import time as _pilot_time
+
+        _cycle_started = _pilot_time.monotonic()
+        _cycle_stage_events = []
+        _cycle_tool_evidence = None
+
+        def _record_cycle_stage(stage, outcome, error_code=None, *, tool_name="git_inspect",
+                                decision="NOT_EVALUATED", permission="not_recorded",
+                                reason="NOT_EVALUATED", elapsed_ms=None):
+            audit = action_audit.record_tool_event(
+                tool_name=tool_name,
+                decision=decision,
+                permission_source=permission,
+                authorization_reason=reason,
+                outcome=outcome,
+                error_code=error_code,
+                elapsed_ms=elapsed_ms,
+                cycle_id=pilot_cycle_id,
+                stage=stage,
+            )
+            if audit.get("ok") is not True or not audit.get("event_id"):
+                logging.warning("[LOCAL_PILOT] audit failed at %s: %s", stage, audit.get("error"))
+                return False
+            _cycle_stage_events.append(audit["event_id"])
+            return True
+
+        def _pilot_stop(error, *, first_ms=None, final_ms=None):
+            # Report a failed terminal state even if the caller rejects a
+            # model response or policy pre-check before tool execution.
+            _record_cycle_stage(
+                "END", "FAILED", error_code="TOOL_EXECUTION_FAILED",
+                elapsed_ms=round((_pilot_time.monotonic() - _cycle_started) * 1000),
+            )
+            return False, {
+                "error": error,
+                "model_answer_suppressed": True,
+                "local_pilot_evidence": {
+                    "cycle_id": pilot_cycle_id,
+                    "event_ids": list(_cycle_stage_events),
+                    "audit_event_id": _cycle_tool_evidence,
+                    "first_request_ms": first_ms,
+                    "final_request_ms": final_ms,
+                    "terminal": "FAILED",
+                },
+            }
+
+        if not _record_cycle_stage("START", "SUCCESS"):
+            return _pilot_stop("LOCAL_TOOL_PILOT_AUDIT_FAILED")
         _pilot_start = _pilot_time.monotonic()
         ok, first = controller_execute(route, working_messages, tools=tools_for_api)
         _first_ms = round((_pilot_time.monotonic() - _pilot_start) * 1000)
-        if not ok:
-            return False, first
+        if not _record_cycle_stage("MODEL_REQUEST", "SUCCESS" if ok else "FAILED",
+                                   elapsed_ms=_first_ms):
+            return _pilot_stop("LOCAL_TOOL_PILOT_AUDIT_FAILED", first_ms=_first_ms)
+        if not ok or not isinstance(first, dict):
+            return _pilot_stop("LOCAL_TOOL_PILOT_MODEL_FAILED", first_ms=_first_ms)
         native_calls = first.get("tool_calls")
         if native_calls is None or native_calls == []:
-            return False, {"error": "LOCAL_TOOL_PILOT_NO_CALL"}
+            return _pilot_stop("LOCAL_TOOL_PILOT_NO_CALL", first_ms=_first_ms)
         if not isinstance(native_calls, list) or len(native_calls) != 1:
-            return False, {"error": "LOCAL_TOOL_PILOT_CALL_COUNT_REJECTED"}
+            return _pilot_stop("LOCAL_TOOL_PILOT_CALL_COUNT_REJECTED", first_ms=_first_ms)
         call = native_calls[0]
-        if not isinstance(call, dict) or not isinstance(call.get("function"), dict) or not isinstance(call.get("id"), str) or not call["id"].strip() or call.get("type", "function") != "function":
-            return False, {"error": "LOCAL_TOOL_PILOT_INVALID_CALL"}
+        if (not isinstance(call, dict) or not isinstance(call.get("function"), dict)
+                or not isinstance(call.get("id"), str) or not call["id"].strip()
+                or call.get("type", "function") != "function"):
+            return _pilot_stop("LOCAL_TOOL_PILOT_INVALID_CALL", first_ms=_first_ms)
         fn = call["function"]
         if fn.get("name") not in allowed_tool_names:
-            return False, {"error": "LOCAL_TOOL_PILOT_UNAUTHORIZED_TOOL"}
+            return _pilot_stop("LOCAL_TOOL_PILOT_UNAUTHORIZED_TOOL", first_ms=_first_ms)
         raw = fn.get("arguments")
         if not isinstance(raw, str) or len(raw) > 1024:
-            return False, {"error": "LOCAL_TOOL_PILOT_INVALID_ARGUMENTS"}
+            return _pilot_stop("LOCAL_TOOL_PILOT_INVALID_ARGUMENTS", first_ms=_first_ms)
         try:
             params = json.loads(raw)
         except (ValueError, TypeError):
-            return False, {"error": "LOCAL_TOOL_PILOT_INVALID_ARGUMENTS"}
+            return _pilot_stop("LOCAL_TOOL_PILOT_INVALID_ARGUMENTS", first_ms=_first_ms)
         if not isinstance(params, dict) or set(params) != {"operation"} or params["operation"] != "status":
-            return False, {"error": "LOCAL_TOOL_PILOT_INVALID_ARGUMENTS"}
-        # Preserve the shared Owner Authority, Tool Bridge, Goal Verifier and audit.
+            return _pilot_stop("LOCAL_TOOL_PILOT_INVALID_ARGUMENTS", first_ms=_first_ms)
+        if not _record_cycle_stage("CALL_VALIDATED", "SUCCESS"):
+            return _pilot_stop("LOCAL_TOOL_PILOT_AUDIT_FAILED", first_ms=_first_ms)
+
+        # Preserve Owner Authority, Tool Bridge, Goal Verifier and Action Audit.
         content_text = _process_tool_call(call, 1, append_to_context=False)
-        if not last_tool_result_data or not last_tool_result_data.get("audit_ok") or not last_tool_result_data.get("audit_event_id"):
-            return False, {"error": "LOCAL_TOOL_PILOT_AUDIT_FAILED", "model_answer_suppressed": True}
+        if (not last_tool_result_data or not last_tool_result_data.get("audit_ok")
+                or not last_tool_result_data.get("audit_event_id")):
+            return _pilot_stop("LOCAL_TOOL_PILOT_AUDIT_FAILED", first_ms=_first_ms)
+        _cycle_tool_evidence = last_tool_result_data["audit_event_id"]
+        _cycle_stage_events.append(_cycle_tool_evidence)
+        verified = last_tool_result_data.get("goal_verification")
+        verified_ok = (
+            last_tool_result_data.get("ok") is True
+            and isinstance(verified, dict)
+            and verified.get("status") == "PASS"
+        )
+        if not _record_cycle_stage(
+            "VERIFICATION", "SUCCESS" if verified_ok else "FAILED",
+            decision=last_tool_result_data["audit_decision"],
+            permission=last_tool_result_data["audit_permission"],
+            reason=last_tool_result_data["audit_reason"],
+        ):
+            return _pilot_stop("LOCAL_TOOL_PILOT_AUDIT_FAILED", first_ms=_first_ms)
+        if not verified_ok:
+            return _pilot_stop("LOCAL_TOOL_PILOT_UNVERIFIED", first_ms=_first_ms)
+
         result_text = str(content_text)[:LOCAL_TOOL_RESULT_MAX_CHARS]
-        # This final LOCAL request uses plain chat messages: never forward a
-        # dangling tool_call without a matching tool-role message to llama.cpp.
+        # No dangling tool_call sent to llama.cpp; bounded plain text only.
         working_messages.append({
             "role": "user",
             "content": "[ПРОВЕРЕННЫЙ РЕЗУЛЬТАТ ИНСТРУМЕНТА]: " + result_text
                 + "\nСформируй итоговый ответ обычным текстом без новых инструментов.",
         })
-        if last_tool_result_data and last_tool_result_data.get("ok") is not True:
-            return False, {"error": "LOCAL_TOOL_PILOT_UNVERIFIED", "model_answer_suppressed": True}
-        verified = last_tool_result_data.get("goal_verification") if last_tool_result_data else None
-        if not isinstance(verified, dict) or verified.get("status") != "PASS":
-            return False, {"error": "LOCAL_TOOL_PILOT_UNVERIFIED", "model_answer_suppressed": True}
         _final_start = _pilot_time.monotonic()
         ok_final, final = controller_execute(route, working_messages, tools=None)
         _final_ms = round((_pilot_time.monotonic() - _final_start) * 1000)
-        if not ok_final:
-            return False, final
-        if final.get("tool_calls") or try_parse_xml_tool_request(final.get("answer") or "") or try_parse_local_tool_request(final.get("answer") or ""):
-            return False, {"error": "LOCAL_TOOL_PILOT_FINAL_CALL_REJECTED"}
+        final_valid = (
+            ok_final and isinstance(final, dict)
+            and not final.get("tool_calls")
+            and not try_parse_xml_tool_request(final.get("answer") or "")
+            and not try_parse_local_tool_request(final.get("answer") or "")
+        )
+        if not _record_cycle_stage("FINAL_RESPONSE", "SUCCESS" if final_valid else "FAILED",
+                                   elapsed_ms=_final_ms):
+            return _pilot_stop("LOCAL_TOOL_PILOT_AUDIT_FAILED", first_ms=_first_ms, final_ms=_final_ms)
+        if not final_valid:
+            return _pilot_stop(
+                "LOCAL_TOOL_PILOT_FINAL_CALL_REJECTED" if ok_final else "LOCAL_TOOL_PILOT_FINAL_MODEL_FAILED",
+                first_ms=_first_ms, final_ms=_final_ms,
+            )
+        if not _record_cycle_stage("END", "SUCCESS",
+                                   elapsed_ms=round((_pilot_time.monotonic() - _cycle_started) * 1000)):
+            return _pilot_stop("LOCAL_TOOL_PILOT_AUDIT_FAILED", first_ms=_first_ms, final_ms=_final_ms)
+
         final = dict(final)
         final["local_pilot_evidence"] = {
-            "audit_event_id": last_tool_result_data["audit_event_id"],
+            "cycle_id": pilot_cycle_id,
+            "event_ids": list(_cycle_stage_events),
+            "audit_event_id": _cycle_tool_evidence,
             "goal_status": "PASS",
             "first_request_ms": _first_ms,
             "tool_elapsed_ms": last_tool_result_data["tool_elapsed_ms"],
             "final_request_ms": _final_ms,
+            "terminal": "SUCCESS",
         }
         return True, _guard_final_answer(final)
 

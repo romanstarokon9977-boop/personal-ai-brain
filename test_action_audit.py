@@ -36,6 +36,43 @@ class ActionAuditTests(unittest.TestCase):
                 descriptor = action_audit._open_private_directory(os.path.join(self.root, "audit"))
                 os.close(descriptor)
 
+    def test_cycle_metadata_appends_without_breaking_legacy_chain(self):
+        import action_audit
+        cycle_id = "0123456789abcdef0123456789abcdef"
+        original = record_tool_event(
+            "git_inspect", "AUTO", "policy_auto", "POLICY_AUTO",
+            "SUCCESS", path=self.path,
+        )
+        self.assertTrue(original["ok"])
+        stage = record_tool_event(
+            "git_inspect", "AUTO", "policy_auto", "POLICY_AUTO",
+            "SUCCESS", path=self.path, cycle_id=cycle_id, stage="TOOL_EXECUTION",
+        )
+        self.assertTrue(stage["ok"])
+        with open(self.path, encoding="utf-8") as handle:
+            first, second = [json.loads(line) for line in handle]
+        self.assertNotIn("cycle_id", first)
+        self.assertNotIn("stage", first)
+        self.assertEqual(second["cycle_id"], cycle_id)
+        self.assertEqual(second["stage"], "TOOL_EXECUTION")
+        self.assertEqual(second["schema"], 1)
+        self.assertEqual(verify_action_audit(path=self.path)["verified"], True)
+
+    def test_cycle_metadata_rejects_malformed_identifiers_before_writing(self):
+        for cycle_id, stage in (
+            ("user prompt secret", "END"),
+            ("0" * 31, "START"),
+            (None, "END"),
+            ("0" * 32, "EXFILTRATE"),
+        ):
+            with self.subTest(cycle_id=cycle_id, stage=stage):
+                rejected = record_tool_event(
+                    "git_inspect", "BLOCK", "policy_block", "POLICY_BLOCK",
+                    "FAILED", path=self.path, cycle_id=cycle_id, stage=stage,
+                )
+                self.assertFalse(rejected["ok"])
+                self.assertFalse(os.path.exists(self.path))
+
     def test_records_authorization_and_outcome_without_payloads(self):
         result = record_tool_event(
             "read_file", "AUTO", "policy_auto", "READ_ONLY_ALLOWLIST", "SUCCESS",

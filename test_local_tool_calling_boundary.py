@@ -121,7 +121,7 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
             patch.object(brain.owner_authority_controller, "evaluate_tool_request") as guard,
             patch.object(brain, "tool_bridge_execute_call", side_effect=execute),
             patch.object(brain, "tool_bridge_log"),
-            patch.object(brain.action_audit, "record_tool_event", return_value={"ok": audit_ok, "event_id": "synthetic-audit-id" if audit_ok else None}),
+            patch.object(brain.action_audit, "record_tool_event", side_effect=lambda **kwargs: {"ok": audit_ok, "event_id": "synthetic-audit-id" if audit_ok else None}) as audit,
         ):
             decision = guard.return_value
             decision.legacy_decision = "AUTO"
@@ -130,6 +130,7 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
                 route, messages, enable_local_tool_pilot=True
             )
             guard_calls = guard.call_args_list
+            self._last_pilot_audit_calls = audit.call_args_list
         return result, requests, checks, guard_calls
 
     def test_pilot_executes_one_native_read_only_call_and_final_text(self):
@@ -138,6 +139,19 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
         self.assertEqual(result["answer"], "Repository status confirmed.")
         self.assertEqual(result["local_pilot_evidence"]["audit_event_id"], "synthetic-audit-id")
         self.assertEqual(result["local_pilot_evidence"]["goal_status"], "PASS")
+        evidence = result["local_pilot_evidence"]
+        self.assertRegex(evidence["cycle_id"], r"^[0-9a-f]{32}$")
+        self.assertEqual(evidence["terminal"], "SUCCESS")
+        self.assertEqual(len(evidence["event_ids"]), 7)
+        self.assertEqual(
+            [x.kwargs["stage"] for x in self._last_pilot_audit_calls],
+            ["START", "MODEL_REQUEST", "CALL_VALIDATED", "TOOL_EXECUTION",
+             "VERIFICATION", "FINAL_RESPONSE", "END"],
+        )
+        self.assertEqual(
+            {x.kwargs["cycle_id"] for x in self._last_pilot_audit_calls},
+            {evidence["cycle_id"]},
+        )
         self.assertEqual(len(requests), 2)
         self.assertEqual(len(checks), 1)
         self.assertEqual(len(guards), 1)
@@ -183,12 +197,38 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
         self.assertEqual(len(requests), 1)
         self.assertEqual(len(checks), 1)
 
+    def test_pilot_rejected_request_has_failed_terminal_audit(self):
+        (ok, result), requests, checks, _ = self._pilot(
+            [self._pilot_call(arguments='{"operation":"show"}')]
+        )
+        self.assertFalse(ok)
+        self.assertEqual(result["local_pilot_evidence"]["terminal"], "FAILED")
+        self.assertEqual([x.kwargs["stage"] for x in self._last_pilot_audit_calls],
+                         ["START", "MODEL_REQUEST", "END"])
+        self.assertEqual(self._last_pilot_audit_calls[-1].kwargs["outcome"], "FAILED")
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(checks, [])
+
+    def test_pilot_verification_failure_has_failed_terminal_audit(self):
+        failed = {"ok": False, "result": None, "error": "blocked",
+                  "goal_verification": {"status": "UNCERTAIN"}}
+        (ok, result), requests, checks, _ = self._pilot(
+            [self._pilot_call()], tool_result=failed
+        )
+        self.assertFalse(ok)
+        self.assertEqual(result["local_pilot_evidence"]["terminal"], "FAILED")
+        self.assertEqual([x.kwargs["stage"] for x in self._last_pilot_audit_calls][-2:],
+                         ["VERIFICATION", "END"])
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(len(checks), 1)
+
     def test_pilot_audit_failure_blocks_final_generation(self):
         (ok, result), requests, checks, _ = self._pilot([self._pilot_call()], audit_ok=False)
         self.assertFalse(ok)
         self.assertEqual(result["error"], "LOCAL_TOOL_PILOT_AUDIT_FAILED")
-        self.assertEqual(len(requests), 1)
-        self.assertEqual(len(checks), 1)
+        self.assertEqual(len(requests), 0)
+        self.assertEqual(len(checks), 0)
+        self.assertEqual([x.kwargs["stage"] for x in self._last_pilot_audit_calls], ["START", "END"])
 
     def test_pilot_missing_verification_fails_closed(self):
         (ok, result), requests, checks, _ = self._pilot(
