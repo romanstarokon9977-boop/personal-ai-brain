@@ -45,6 +45,32 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
                                     enable_local_tool_pilot=True)
         self.assertEqual(messages, original)
 
+    def test_status_context_deduplicates_protected_memory(self):
+        prefix = "core\nДополнительные релевантные факты:\n- [arch_rules] protected\nsecond line\n"
+        first = {"role": "system", "name": "memory", "content": prefix + "- [other] first"}
+        second = {**first, "content": prefix + "- [other] second"}
+        current = {"role": "user", "content": "Проверь статус git"}
+        scoped = brain._local_status_context([first, second, current])
+        self.assertEqual(len(scoped), 2)
+        self.assertIn("- [arch_rules] protected\nsecond line", scoped[0]["content"])
+        self.assertNotIn("- [other]", scoped[0]["content"])
+        self.assertIn("- [other] first", first["content"])
+
+    def test_status_http_timeout_is_not_retried(self):
+        tools = [{"type": "function", "function": {
+            "name": "git_inspect", "description": "Read repository status only",
+            "parameters": {"type": "object", "properties": {
+                "operation": {"type": "string", "enum": ["status"]}},
+                "required": ["operation"], "additionalProperties": False}}}]
+        service = {"url": "http://127.0.0.1:8085", "model": "qwen3"}
+        with patch.object(brain, "_local_pilot_context_metrics") as metrics, \
+             patch.object(brain.requests, "post", side_effect=brain.requests.Timeout) as post:
+            ok, result = brain.ask_local_model(service, [], tools)
+        self.assertFalse(ok)
+        self.assertEqual(result["http_attempts"], 1)
+        self.assertEqual(post.call_count, 1)
+        metrics.assert_called_once()
+
     def test_dialog_failure_message_exposes_code_without_switching(self):
         message = brain._local_status_failure_message({
             "error": "LOCAL_TOOL_PILOT_MODEL_FAILED", "provider_error_code": "TIMEOUT"})
