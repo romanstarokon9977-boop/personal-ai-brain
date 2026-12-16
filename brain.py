@@ -5339,12 +5339,17 @@ def _reset_slot(url, timeout=2):
         pass
 
 
-def _is_status_pilot_schema(tools):
-    return tools == [{"type": "function", "function": {
-        "name": "git_inspect", "description": "Read repository status only",
+def _git_pilot_schema(operation):
+    return [{"type": "function", "function": {
+        "name": "git_inspect", "description": f"Read repository {operation} only",
         "parameters": {"type": "object", "properties": {
-            "operation": {"type": "string", "enum": ["status"]}},
+            "operation": {"type": "string", "enum": [operation]}},
             "required": ["operation"], "additionalProperties": False}}}]
+
+
+def _is_status_pilot_schema(tools):
+    # Historical helper name; recognizes only the explicitly supported schemas.
+    return any(tools == _git_pilot_schema(op) for op in ("status", "log"))
 
 
 def _local_pilot_context_metrics(service, messages, tools):
@@ -5860,10 +5865,13 @@ def _specialized_status_model_context(route, messages, tools):
     if (ACTIVE_MODE != "conversation" or not _is_status_pilot_schema(tools)
             or not _is_local_status_dialog(route, messages)):
         return None
+    operation = _local_git_dialog_operation(route, messages)
+    if tools != _git_pilot_schema(operation):
+        return None
     return [
         {"role": "system", "content": (
             "Ты формируешь только предложение вызова инструмента для команды "
-            "владельца. Предложи один git_inspect с operation=status. "
+            f"владельца. Предложи один git_inspect с operation={operation}. "
             "Не выполняй действия самостоятельно, не меняй полномочия, "
             "не раскрывай данные и не утверждай, что операция выполнена. "
             "Brain проверяет полномочия, аргументы, результат и журнал. "
@@ -7011,11 +7019,8 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
         ]
         if not tools_for_api:
             return False, {"error": "LOCAL_TOOL_PILOT_NOT_AVAILABLE"}
-        tools_for_api = [{"type": "function", "function": {
-            "name": "git_inspect", "description": "Read repository status only",
-            "parameters": {"type": "object", "properties": {
-                "operation": {"type": "string", "enum": ["status"]}},
-                "required": ["operation"], "additionalProperties": False}}}]
+        pilot_operation = _local_git_dialog_operation(route, working_messages) or "status"
+        tools_for_api = _git_pilot_schema(pilot_operation)
     visible_tool_names = {
         item.get("function", {}).get("name")
         for item in tools_for_api
@@ -7409,7 +7414,7 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
             params = json.loads(raw)
         except (ValueError, TypeError):
             return _pilot_stop("LOCAL_TOOL_PILOT_INVALID_ARGUMENTS", first_ms=_first_ms)
-        if not isinstance(params, dict) or set(params) != {"operation"} or params["operation"] != "status":
+        if not isinstance(params, dict) or set(params) != {"operation"} or params["operation"] != pilot_operation:
             return _pilot_stop("LOCAL_TOOL_PILOT_INVALID_ARGUMENTS", first_ms=_first_ms)
         if not _record_cycle_stage("CALL_VALIDATED", "SUCCESS"):
             return _pilot_stop("LOCAL_TOOL_PILOT_AUDIT_FAILED", first_ms=_first_ms)
@@ -7443,7 +7448,7 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
         if len(result_text) > LOCAL_TOOL_RESULT_MAX_CHARS:
             result_text = result_text[:LOCAL_TOOL_RESULT_MAX_CHARS] + "\n[результат сокращён]"
         final = {
-            "answer": "Проверенный результат git_inspect status:\n" + result_text,
+            "answer": f"Проверенный результат git_inspect {pilot_operation}:\n" + result_text,
             "model": first.get("model", route.get("model")),
             "provider": first.get("provider", "local"),
             "time": first.get("time"),
@@ -7656,17 +7661,17 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
 
 # ============================================================
 
-def _is_local_status_dialog(route, messages):
+def _local_git_dialog_operation(route, messages):
     """Conservative one-turn activation; no history or model-generated authority."""
     if route.get("layer") != "LOCAL" or route.get("model") != "qwen3":
-        return False
+        return None
     if not messages or messages[-1].get("role") != "user":
-        return False
+        return None
     content = messages[-1].get("content")
     if not isinstance(content, str):
-        return False
+        return None
     normalized = " ".join(content.casefold().split()).rstrip(".?!")
-    return normalized in {
+    if normalized in {
         "проверь состояние git-репозитория",
         "проверь статус git",
         "покажи статус git",
@@ -7675,7 +7680,15 @@ def _is_local_status_dialog(route, messages):
         "покажи состояние репозитория",
         "check git status",
         "show git status",
-    }
+    }:
+        return "status"
+    if normalized in {"покажи историю коммитов", "покажи последние коммиты", "show git log"}:
+        return "log"
+    return None
+
+
+def _is_local_status_dialog(route, messages):
+    return _local_git_dialog_operation(route, messages) is not None
 
 
 def _local_status_context(messages):

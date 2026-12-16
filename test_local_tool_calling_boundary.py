@@ -187,9 +187,9 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
     def _pilot_call(name="git_inspect", arguments='{"operation":"status"}'):
         return {"id": "local-pilot-1", "function": {"name": name, "arguments": arguments}}
 
-    def _pilot(self, tool_calls, *, final="Repository status confirmed.", tool_result=None, model="qwen3", audit_ok=True):
+    def _pilot(self, tool_calls, *, final="Repository status confirmed.", tool_result=None, model="qwen3", audit_ok=True, phrase="Check the git repository status."):
         route = {"model": model, "layer": "LOCAL"}
-        messages = [{"role": "user", "content": "Check the git repository status."}]
+        messages = [{"role": "user", "content": phrase}]
         first = {"answer": "", "tool_calls": tool_calls, "model": model,
                  "token_metrics": {"prompt_tokens": 123, "completion_tokens": 20}}
         second = {"answer": final, "model": model}
@@ -282,6 +282,43 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
         self.assertEqual(len(guards), 1)
         self.assertEqual([x["function"]["name"] for x in requests[0][2]], ["git_inspect"])
         self.assertEqual(requests[0][2][0]["function"]["parameters"]["properties"]["operation"]["enum"], ["status"])
+
+    def test_log_pilot_binds_operation_and_rejects_substitution(self):
+        phrase = "Покажи историю коммитов"
+        (ok, result), requests, checks, guards = self._pilot(
+            [self._pilot_call(arguments='{"operation":"log"}')], phrase=phrase)
+        self.assertTrue(ok, result)
+        self.assertIn("git_inspect log", result["answer"])
+        self.assertEqual(requests[0][2], brain._git_pilot_schema("log"))
+        self.assertEqual(len(checks), 1)
+        self.assertEqual(len(guards), 1)
+        (ok, result), _, checks, _ = self._pilot([self._pilot_call()], phrase=phrase)
+        self.assertFalse(ok)
+        self.assertEqual(result["error"], "LOCAL_TOOL_PILOT_INVALID_ARGUMENTS")
+        self.assertEqual(checks, [])
+
+    def test_log_verifier_checks_metadata_and_bounded_output(self):
+        from goal_verifier import verify_goal_result
+        for operation, output, expected in (
+            ("log", "abcdef1 First commit\n1234567 Second commit", "PASS"),
+            ("status", "abcdef1 First commit", "FAIL"),
+            ("log", "## main", "FAIL"),
+            ("log", "abcdef1 Commit\n[OUTPUT_TRUNCATED]", "FAIL"),
+            ("log", "\n".join(["abcdef1 Commit"] * 11), "FAIL"),
+        ):
+            result = verify_goal_result("history", "git_inspect", {"operation": "log"},
+                {"ok": True, "operation": operation, "result": output})
+            self.assertEqual(result["status"], expected)
+
+    def test_log_projection_matches_only_log_intent(self):
+        route = {"layer": "LOCAL", "model": "qwen3"}
+        messages = [{"role": "user", "content": "Покажи историю коммитов"}]
+        with patch.object(brain, "ACTIVE_MODE", "conversation"):
+            scoped = brain._specialized_status_model_context(
+                route, messages, brain._git_pilot_schema("log"))
+            self.assertIn("operation=log", scoped[0]["content"])
+            self.assertIsNone(brain._specialized_status_model_context(
+                route, messages, brain._git_pilot_schema("status")))
 
     def test_pilot_rejects_multiple_calls_without_execution(self):
         (ok, result), requests, checks, _ = self._pilot([self._pilot_call(), self._pilot_call()])
