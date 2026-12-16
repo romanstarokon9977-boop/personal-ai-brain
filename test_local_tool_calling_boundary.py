@@ -251,7 +251,7 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertIn("## main", result["answer"])
         self.assertIsNone(result["tool_calls"])
-        self.assertEqual(len(requests), 2)
+        self.assertEqual(len(requests), 1)
         self.assertEqual(len(checks), 1)
 
     def test_other_local_model_stays_direct_without_tool_definitions(self):
