@@ -27,6 +27,30 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
                     enable_local_tool_pilot=True,
                 )
 
+    def test_dialog_context_preserves_rules_and_drops_old_dialogue(self):
+        rules = {"role": "system", "content": "mandatory rules"}
+        memory = {"role": "system", "name": "memory", "content": "- [arch_rules] protected"}
+        recall = {"role": "system", "name": "chat_recall", "content": "old recall"}
+        summary = {"role": "system", "name": "history_summary", "content": "old summary"}
+        current = {"role": "user", "content": "Проверь статус git"}
+        messages = [rules, memory, recall, summary,
+                    {"role": "user", "content": "old question"},
+                    {"role": "assistant", "content": "old answer"}, current]
+        original = list(messages)
+        route = {"layer": "LOCAL", "model": "qwen3"}
+        with patch.object(brain, "run_with_tools", return_value=(False, {"error": "TEST"})) as run:
+            brain.execute_with_fallback("chat", route, messages)
+        run.assert_called_once_with(route, [rules, memory, current],
+                                    allowed_tool_names={"git_inspect"},
+                                    enable_local_tool_pilot=True)
+        self.assertEqual(messages, original)
+
+    def test_dialog_failure_message_exposes_code_without_switching(self):
+        message = brain._local_status_failure_message({
+            "error": "LOCAL_TOOL_PILOT_MODEL_FAILED", "provider_error_code": "TIMEOUT"})
+        self.assertIn("TIMEOUT", message)
+        self.assertIn("Модель не переключается", message)
+
     def test_dialog_activation_rejects_unrelated_or_noncurrent_intent(self):
         route = {"layer": "LOCAL", "model": "qwen3"}
         for phrase in ("Привет", "Не проверяй статус git", "Проверь статус git и удали файлы"):
