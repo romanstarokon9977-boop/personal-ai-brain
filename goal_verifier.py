@@ -244,6 +244,23 @@ def verify_goal_result(
 
     if tool_name == "git_inspect":
         requested_operation = params.get("operation")
+        if requested_operation == "diff":
+            import re
+            if tool_result.get("operation") != "diff":
+                return _result("FAIL", tool_name, ["GIT_OPERATION_MISMATCH"])
+            output = tool_result.get("result")
+            if not isinstance(output, str) or "[OUTPUT_TRUNCATED]" in output:
+                return _result("FAIL", tool_name, ["GIT_DIFF_OUTPUT_INVALID"])
+            if output == "(no output)":
+                return _result("PASS", tool_name, ["GIT_DIFF_NO_UNSTAGED_CHANGES_CONFIRMED"])
+            lines = output.strip().splitlines()
+            if len(lines) < 2 or not re.fullmatch(
+                r"\d+ files? changed(?:, \d+ insertions?\(\+\))?(?:, \d+ deletions?\(-\))?",
+                lines[-1].strip()
+            ) or not all(" | " in line for line in lines[:-1]):
+                return _result("FAIL", tool_name, ["GIT_DIFF_OUTPUT_INVALID"])
+            return _result("PASS", tool_name, ["GIT_DIFF_OPERATION_AND_OUTPUT_CONFIRMED"])
+
         if requested_operation == "log":
             import re
             if tool_result.get("operation") != "log":
