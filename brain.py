@@ -7351,30 +7351,23 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
         if not verified_ok:
             return _pilot_stop("LOCAL_TOOL_PILOT_UNVERIFIED", first_ms=_first_ms)
 
-        result_text = str(content_text)[:LOCAL_TOOL_RESULT_MAX_CHARS]
-        # No dangling tool_call sent to llama.cpp; bounded plain text only.
-        working_messages.append({
-            "role": "user",
-            "content": "[ПРОВЕРЕННЫЙ РЕЗУЛЬТАТ ИНСТРУМЕНТА]: " + result_text
-                + "\nСформируй итоговый ответ обычным текстом без новых инструментов.",
-        })
-        _final_start = _pilot_time.monotonic()
-        ok_final, final = controller_execute(route, working_messages, tools=None)
-        _final_ms = round((_pilot_time.monotonic() - _final_start) * 1000)
-        final_valid = (
-            ok_final and isinstance(final, dict)
-            and not final.get("tool_calls")
-            and not try_parse_xml_tool_request(final.get("answer") or "")
-            and not try_parse_local_tool_request(final.get("answer") or "")
-        )
-        if not _record_cycle_stage("FINAL_RESPONSE", "SUCCESS" if final_valid else "FAILED",
-                                   elapsed_ms=_final_ms):
+        # The verified read-only result is authoritative. Do not ask a
+        # model to paraphrase it or allow a second tool proposal.
+        result_text = str(content_text)
+        if len(result_text) > LOCAL_TOOL_RESULT_MAX_CHARS:
+            result_text = result_text[:LOCAL_TOOL_RESULT_MAX_CHARS] + "\n[результат сокращён]"
+        final = {
+            "answer": "Проверенный результат git_inspect status:\n" + result_text,
+            "model": first.get("model", route.get("model")),
+            "provider": first.get("provider", "local"),
+            "time": first.get("time"),
+            "tool_calls": None,
+            "provider_error_code": None,
+            "retryable": False,
+        }
+        _final_ms = 0  # No second model request.
+        if not _record_cycle_stage("FINAL_RESPONSE", "SUCCESS"):
             return _pilot_stop("LOCAL_TOOL_PILOT_AUDIT_FAILED", first_ms=_first_ms, final_ms=_final_ms)
-        if not final_valid:
-            return _pilot_stop(
-                "LOCAL_TOOL_PILOT_FINAL_CALL_REJECTED" if ok_final else "LOCAL_TOOL_PILOT_FINAL_MODEL_FAILED",
-                first_ms=_first_ms, final_ms=_final_ms,
-            )
         if not _record_cycle_stage("END", "SUCCESS",
                                    elapsed_ms=round((_pilot_time.monotonic() - _cycle_started) * 1000)):
             return _pilot_stop("LOCAL_TOOL_PILOT_AUDIT_FAILED", first_ms=_first_ms, final_ms=_final_ms)
@@ -7388,6 +7381,8 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
             "first_request_ms": _first_ms,
             "tool_elapsed_ms": last_tool_result_data["tool_elapsed_ms"],
             "final_request_ms": _final_ms,
+            "model_request_count": 1,
+            "response_mode": "verified_tool_result",
             "terminal": "SUCCESS",
         }
         return True, _guard_final_answer(final)
