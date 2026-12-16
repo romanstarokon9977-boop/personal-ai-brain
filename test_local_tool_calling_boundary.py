@@ -71,6 +71,34 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
         self.assertEqual(post.call_count, 1)
         metrics.assert_called_once()
 
+    def test_specialized_status_projection_is_narrow_and_nonmutating(self):
+        route = {"layer": "LOCAL", "model": "qwen3"}
+        tools = [{"type": "function", "function": {
+            "name": "git_inspect", "description": "Read repository status only",
+            "parameters": {"type": "object", "properties": {
+                "operation": {"type": "string", "enum": ["status"]}},
+                "required": ["operation"], "additionalProperties": False}}}]
+        rules = {"role": "system", "content": "mandatory architecture rules"}
+        memory = {"role": "system", "name": "memory", "content": "private memory"}
+        user = {"role": "user", "content": "Проверь состояние репозитория."}
+        messages = [rules, memory, user]
+        with patch.object(brain, "ACTIVE_MODE", "conversation"):
+            scoped = brain._specialized_status_model_context(route, messages, tools)
+            self.assertEqual(len(scoped), 2)
+            self.assertEqual(scoped[-1], user)
+            self.assertNotIn("private memory", str(scoped))
+            self.assertEqual(messages, [rules, memory, user])
+            for other_route, other_messages, other_tools in (
+                ({"layer": "API", "model": "qwen3"}, messages, tools),
+                ({"layer": "LOCAL", "model": "qwen25_3b"}, messages, tools),
+                (route, messages, None),
+                (route, [rules, {"role": "user", "content": "Удали репозиторий"}], tools),
+            ):
+                self.assertIsNone(brain._specialized_status_model_context(
+                    other_route, other_messages, other_tools))
+        with patch.object(brain, "ACTIVE_MODE", "research"):
+            self.assertIsNone(brain._specialized_status_model_context(route, messages, tools))
+
     def test_dialog_failure_message_exposes_code_without_switching(self):
         message = brain._local_status_failure_message({
             "error": "LOCAL_TOOL_PILOT_MODEL_FAILED", "provider_error_code": "TIMEOUT"})
