@@ -244,6 +244,19 @@ def verify_goal_result(
 
     if tool_name == "git_inspect":
         requested_operation = params.get("operation")
+        if requested_operation == "log":
+            import re
+            if tool_result.get("operation") != "log":
+                return _result("FAIL", tool_name, ["GIT_OPERATION_MISMATCH"])
+            output = tool_result.get("result")
+            if not isinstance(output, str) or "[OUTPUT_TRUNCATED]" in output:
+                return _result("FAIL", tool_name, ["GIT_LOG_OUTPUT_INVALID"])
+            lines = output.splitlines()
+            if not 1 <= len(lines) <= 10 or not all(
+                re.fullmatch(r"[0-9a-f]{4,64}(?: .*)?", line) for line in lines
+            ):
+                return _result("FAIL", tool_name, ["GIT_LOG_OUTPUT_INVALID"])
+            return _result("PASS", tool_name, ["GIT_LOG_OPERATION_AND_OUTPUT_CONFIRMED"])
         if requested_operation != "status":
             return _result("UNCERTAIN", tool_name, ["GIT_OPERATION_POSTCONDITION_UNSUPPORTED"])
 
