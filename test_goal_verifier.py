@@ -210,7 +210,7 @@ class GoalVerifierTests(unittest.TestCase):
             ("diff", "arbitrary text", "FAIL"),
             ("diff", "[OUTPUT_TRUNCATED]", "FAIL"),
         ):
-            result = verify_goal_result("Inspect diff", "git_inspect", {"operation": "diff"},
+            result = goal_verifier.verify_goal_result("Inspect diff", "git_inspect", {"operation": "diff"},
                 {"ok": True, "operation": operation, "result": output})
             self.assertEqual(result["status"], expected)
 
