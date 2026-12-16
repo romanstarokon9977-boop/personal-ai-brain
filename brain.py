@@ -5349,7 +5349,7 @@ def _git_pilot_schema(operation):
 
 def _is_status_pilot_schema(tools):
     # Historical helper name; recognizes only the explicitly supported schemas.
-    return any(tools == _git_pilot_schema(op) for op in ("status", "log"))
+    return any(tools == _git_pilot_schema(op) for op in ("status", "log", "diff"))
 
 
 def _local_pilot_context_metrics(service, messages, tools):
@@ -7684,6 +7684,8 @@ def _local_git_dialog_operation(route, messages):
         return "status"
     if normalized in {"покажи историю коммитов", "покажи последние коммиты", "show git log"}:
         return "log"
+    if normalized in {"покажи незастейдженные изменения", "покажи изменения рабочего дерева", "show git diff"}:
+        return "diff"
     return None
 
 
