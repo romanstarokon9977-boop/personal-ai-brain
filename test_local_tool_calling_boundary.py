@@ -136,7 +136,9 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
     def test_pilot_executes_one_native_read_only_call_and_final_text(self):
         (ok, result), requests, checks, guards = self._pilot([self._pilot_call()])
         self.assertTrue(ok, result)
-        self.assertEqual(result["answer"], "Repository status confirmed.")
+        self.assertIn("## main", result["answer"])
+        self.assertEqual(result["local_pilot_evidence"]["model_request_count"], 1)
+        self.assertEqual(result["local_pilot_evidence"]["final_request_ms"], 0)
         self.assertEqual(result["local_pilot_evidence"]["audit_event_id"], "synthetic-audit-id")
         self.assertEqual(result["local_pilot_evidence"]["goal_status"], "PASS")
         evidence = result["local_pilot_evidence"]
@@ -152,13 +154,11 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
             {x.kwargs["cycle_id"] for x in self._last_pilot_audit_calls},
             {evidence["cycle_id"]},
         )
-        self.assertEqual(len(requests), 2)
+        self.assertEqual(len(requests), 1)
         self.assertEqual(len(checks), 1)
         self.assertEqual(len(guards), 1)
         self.assertEqual([x["function"]["name"] for x in requests[0][2]], ["git_inspect"])
         self.assertEqual(requests[0][2][0]["function"]["parameters"]["properties"]["operation"]["enum"], ["status"])
-        self.assertIsNone(requests[1][2])
-        self.assertIn("## main", requests[1][1][-1]["content"])
 
     def test_pilot_rejects_multiple_calls_without_execution(self):
         (ok, result), requests, checks, _ = self._pilot([self._pilot_call(), self._pilot_call()])
@@ -244,12 +244,13 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
         self.assertEqual(result["error"], "LOCAL_TOOL_PILOT_NO_CALL")
         self.assertEqual(checks, [])
 
-    def test_pilot_rejects_final_tool_proposal(self):
+    def test_pilot_never_requests_second_model_response(self):
         (ok, result), requests, checks, _ = self._pilot(
             [self._pilot_call()], final='{"name":"git_inspect","arguments":{"operation":"log"}}'
         )
-        self.assertFalse(ok)
-        self.assertEqual(result["error"], "LOCAL_TOOL_PILOT_FINAL_CALL_REJECTED")
+        self.assertTrue(ok)
+        self.assertIn("## main", result["answer"])
+        self.assertIsNone(result["tool_calls"])
         self.assertEqual(len(requests), 2)
         self.assertEqual(len(checks), 1)
 
