@@ -297,6 +297,19 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
         self.assertEqual(result["error"], "LOCAL_TOOL_PILOT_INVALID_ARGUMENTS")
         self.assertEqual(checks, [])
 
+    def test_log_verifier_checks_metadata_and_bounded_output(self):
+        from goal_verifier import verify_goal_result
+        for operation, output, expected in (
+            ("log", "abcdef1 First commit\n1234567 Second commit", "PASS"),
+            ("status", "abcdef1 First commit", "FAIL"),
+            ("log", "## main", "FAIL"),
+            ("log", "abcdef1 Commit\n[OUTPUT_TRUNCATED]", "FAIL"),
+            ("log", "\n".join(["abcdef1 Commit"] * 11), "FAIL"),
+        ):
+            result = verify_goal_result("history", "git_inspect", {"operation": "log"},
+                {"ok": True, "operation": operation, "result": output})
+            self.assertEqual(result["status"], expected)
+
     def test_log_projection_matches_only_log_intent(self):
         route = {"layer": "LOCAL", "model": "qwen3"}
         messages = [{"role": "user", "content": "Покажи историю коммитов"}]
