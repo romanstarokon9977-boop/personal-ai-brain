@@ -1487,3 +1487,19 @@ if __name__ == "__main__":
     else:
         print(f"  ⚠️  {failed} TESTS FAILED")
     print("=" * 64)
+
+
+def compact_local_pilot_context(messages: list[dict]) -> list[dict]:
+    """Remove layout whitespace only from the exact standalone Moral Core.
+
+    Never rewrite user content, memory, architecture rules or other system
+    instructions. A combined or customized system prompt stays untouched.
+    """
+    from moral_core import MORAL_CORE_INSTRUCTIONS
+    return [
+        {**m, "content": " ".join(MORAL_CORE_INSTRUCTIONS.split())}
+        if (m.get("role") == "system" and m.get("name") == "moral_core"
+            and m.get("content") == MORAL_CORE_INSTRUCTIONS)
+        else m
+        for m in messages
+    ]

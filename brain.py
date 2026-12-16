@@ -5418,12 +5418,20 @@ def ask_local_model(service, messages, tools=None):
         service["model"],
     )
 
+    usage = data.get("usage")
+    usage = usage if isinstance(usage, dict) else {}
+    token_metrics = {
+        key: usage[key] for key in ("prompt_tokens", "completion_tokens")
+        if type(usage.get(key)) is int and usage[key] >= 0
+    }
+
     return True, {
         "answer": answer,
         "model": actual_model,
         "provider": "local",
         "time": elapsed,
         "tool_calls": tool_calls,
+        "token_metrics": token_metrics,
     }
 
 
@@ -5938,6 +5946,16 @@ def controller_execute(route, messages, tools=None):
         _ns = [m for m in messages if m.get("role") != "system"]
         _keep = max(1, MAX_HISTORY_LOCAL - len(_sys))
         local_messages = _sys + _ns[-_keep:]
+
+        # Only the exact canonical Moral Core block is compacted, and only
+        # for the bounded Qwen3 pilot schema. Preserve all words and rules.
+        if (model_id == "qwen3" and tools == [{"type": "function", "function": {
+                "name": "git_inspect", "description": "Read repository status only",
+                "parameters": {"type": "object", "properties": {
+                    "operation": {"type": "string", "enum": ["status"]}},
+                    "required": ["operation"], "additionalProperties": False}}}]):
+            local_messages = context_manager.compact_local_pilot_context(local_messages)
+
 
 
         ok, result = PROVIDER_REGISTRY.execute(
@@ -7382,6 +7400,7 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
             "tool_elapsed_ms": last_tool_result_data["tool_elapsed_ms"],
             "final_request_ms": _final_ms,
             "model_request_count": 1,
+            "token_metrics": first.get("token_metrics", {}),
             "response_mode": "verified_tool_result",
             "terminal": "SUCCESS",
         }
