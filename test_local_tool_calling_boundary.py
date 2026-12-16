@@ -83,7 +83,8 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
     def _pilot(self, tool_calls, *, final="Repository status confirmed.", tool_result=None, model="qwen3", audit_ok=True):
         route = {"model": model, "layer": "LOCAL"}
         messages = [{"role": "user", "content": "Check the git repository status."}]
-        first = {"answer": "", "tool_calls": tool_calls, "model": model}
+        first = {"answer": "", "tool_calls": tool_calls, "model": model,
+                 "token_metrics": {"prompt_tokens": 123, "completion_tokens": 20}}
         second = {"answer": final, "model": model}
         requests = []
         checks = []
@@ -133,12 +134,27 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
             self._last_pilot_audit_calls = audit.call_args_list
         return result, requests, checks, guard_calls
 
+    def test_pilot_context_compaction_preserves_rules_and_user_content(self):
+        from moral_core import MORAL_CORE_INSTRUCTIONS
+        from context_manager import compact_local_pilot_context
+        original = [
+            {"role": "system", "name": "moral_core", "content": MORAL_CORE_INSTRUCTIONS},
+            {"role": "system", "name": "memory", "content": "arch_rules:  keep  exact"},
+            {"role": "user", "content": "git  status"},
+        ]
+        compact = compact_local_pilot_context(original)
+        self.assertEqual(compact[0]["content"].split(), MORAL_CORE_INSTRUCTIONS.split())
+        self.assertLess(len(compact[0]["content"]), len(MORAL_CORE_INSTRUCTIONS))
+        self.assertEqual(compact[1:], original[1:])
+        self.assertEqual(original[0]["content"], MORAL_CORE_INSTRUCTIONS)
+
     def test_pilot_executes_one_native_read_only_call_and_final_text(self):
         (ok, result), requests, checks, guards = self._pilot([self._pilot_call()])
         self.assertTrue(ok, result)
         self.assertIn("## main", result["answer"])
         self.assertEqual(result["local_pilot_evidence"]["model_request_count"], 1)
         self.assertEqual(result["local_pilot_evidence"]["final_request_ms"], 0)
+        self.assertEqual(result["local_pilot_evidence"]["token_metrics"], {"prompt_tokens": 123, "completion_tokens": 20})
         self.assertEqual(result["local_pilot_evidence"]["audit_event_id"], "synthetic-audit-id")
         self.assertEqual(result["local_pilot_evidence"]["goal_status"], "PASS")
         evidence = result["local_pilot_evidence"]
