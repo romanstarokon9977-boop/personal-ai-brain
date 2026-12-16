@@ -7588,8 +7588,38 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
 
 # ============================================================
 
+def _is_local_status_dialog(route, messages):
+    """Conservative one-turn activation; no history or model-generated authority."""
+    if route.get("layer") != "LOCAL" or route.get("model") != "qwen3":
+        return False
+    if not messages or messages[-1].get("role") != "user":
+        return False
+    content = messages[-1].get("content")
+    if not isinstance(content, str):
+        return False
+    normalized = " ".join(content.casefold().split()).rstrip(".?!")
+    return normalized in {
+        "проверь состояние git-репозитория",
+        "проверь статус git",
+        "покажи статус git",
+        "проверь состояние репозитория",
+        "какое состояние git-репозитория",
+        "покажи состояние репозитория",
+        "check git status",
+        "show git status",
+    }
+
+
 def _execute_with_fallback_impl(task, initial_route, messages, max_attempts=3):
     """Выполняет запрос с автоматическим переключением на резервные модели при сбоях."""
+    # Explicit current-turn read-only intent: no fallback or model switching.
+    if _is_local_status_dialog(initial_route, messages):
+        return run_with_tools(
+            initial_route, messages,
+            allowed_tool_names={"git_inspect"},
+            enable_local_tool_pilot=True,
+        )
+
     current_route = initial_route
     initial_layer = initial_route.get("layer") if isinstance(initial_route, dict) else None
     last_result = None
