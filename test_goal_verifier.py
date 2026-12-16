@@ -194,11 +194,26 @@ class GoalVerifierTests(unittest.TestCase):
 
     def test_other_git_inspection_operations_remain_uncertain(self):
         result = goal_verifier.verify_goal_result(
-            "Inspect diff", "git_inspect", {"operation": "diff"},
-            {"ok": True, "result": "diff --stat", "error": None, "operation": "diff"},
+            "Inspect show", "git_inspect", {"operation": "show"},
+            {"ok": True, "result": "diff --stat", "error": None, "operation": "show"},
         )
         self.assertEqual(result["status"], "UNCERTAIN")
         self.assertIn("GIT_OPERATION_POSTCONDITION_UNSUPPORTED", result["reasons"])
+
+    def test_git_diff_verification(self):
+        for operation, output, expected in (
+            ("diff", "(no output)", "PASS"),
+            ("diff", "brain.py | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)", "PASS"),
+            ("diff", "image.png | Bin 12 -> 14 bytes\n 1 file changed, 0 insertions(+), 0 deletions(-)", "PASS"),
+            ("status", "(no output)", "FAIL"),
+            ("diff", "", "FAIL"),
+            ("diff", "arbitrary text", "FAIL"),
+            ("diff", "[OUTPUT_TRUNCATED]", "FAIL"),
+        ):
+            result = verify_goal_result("Inspect diff", "git_inspect", {"operation": "diff"},
+                {"ok": True, "operation": operation, "result": output})
+            self.assertEqual(result["status"], expected)
+
 
     def test_unsupported_tool_is_uncertain_not_false_pass(self):
         result = goal_verifier.verify_goal_result(
