@@ -4703,8 +4703,10 @@ def main():
             "content": question
         })
 
-        # Гейт бэкенда: суммаризация — LOCAL-фича; API/Gemini/неизвестный слой -> False
-        trim_history(messages, allow_summary=(layer == "LOCAL"))
+        # The bounded status request needs no history summarization.
+        _status_pilot_turn = _is_local_status_dialog(route, messages)
+        if not _status_pilot_turn:
+            trim_history(messages, allow_summary=(layer == "LOCAL"))
 
         state["total_requests"] += 1
 
@@ -4891,6 +4893,9 @@ def main():
             )
 
             print()
+            if _status_pilot_turn:
+                print(_local_status_failure_message(result))
+                continue  # Preserve the manual model lock; no fallback.
             # P0.6: humanized user-facing errors, internal codes unchanged
             if _err_type == "RATE_LIMIT":
                 print("⚠ Достигнут доступный лимит модели. Пробую другую модель...")
@@ -7320,7 +7325,12 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
                                    elapsed_ms=_first_ms):
             return _pilot_stop("LOCAL_TOOL_PILOT_AUDIT_FAILED", first_ms=_first_ms)
         if not ok or not isinstance(first, dict):
-            return _pilot_stop("LOCAL_TOOL_PILOT_MODEL_FAILED", first_ms=_first_ms)
+            failed, result = _pilot_stop("LOCAL_TOOL_PILOT_MODEL_FAILED", first_ms=_first_ms)
+            if isinstance(first, dict):
+                code = first.get("provider_error_code") or first.get("error")
+                if isinstance(code, str) and code.isascii() and code.replace("_", "").isalnum() and len(code) <= 80:
+                    result["provider_error_code"] = code
+            return failed, result
         native_calls = first.get("tool_calls")
         if native_calls is None or native_calls == []:
             return _pilot_stop("LOCAL_TOOL_PILOT_NO_CALL", first_ms=_first_ms)
@@ -7610,12 +7620,26 @@ def _is_local_status_dialog(route, messages):
     }
 
 
+def _local_status_context(messages):
+    """Keep system rules and protected memory, not unrelated dialogue or recall."""
+    return [m for m in messages[:-1]
+            if m.get("role") == "system"
+            and m.get("name") not in {"chat_recall", "history_summary"}] + [messages[-1]]
+
+
+def _local_status_failure_message(result):
+    error = result.get("error", "UNKNOWN")
+    cause = result.get("provider_error_code")
+    suffix = f" ({cause})" if cause else ""
+    return f"⚠ Локальная проверка не завершена: {error}{suffix}. Модель не переключается."
+
+
 def _execute_with_fallback_impl(task, initial_route, messages, max_attempts=3):
     """Выполняет запрос с автоматическим переключением на резервные модели при сбоях."""
     # Explicit current-turn read-only intent: no fallback or model switching.
     if _is_local_status_dialog(initial_route, messages):
         return run_with_tools(
-            initial_route, messages,
+            initial_route, _local_status_context(messages),
             allowed_tool_names={"git_inspect"},
             enable_local_tool_pilot=True,
         )
