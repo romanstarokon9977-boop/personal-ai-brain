@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import tempfile
 import importlib.util
 import os
 import pathlib
@@ -57,14 +59,39 @@ def check_dashboard_privacy() -> bool:
         return report("dashboard privacy sanitization", "FAIL", type(exc).__name__)
 
 
+def audit_fingerprint() -> dict:
+    """Compare retained journal files without displaying their contents."""
+    directory = RUNTIME_ROOT / "audit"
+    return {
+        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(directory.glob("actions.jsonl*"))
+        if path.is_file() and not path.is_symlink()
+    }
+
+
 def run_tests() -> bool:
-    result = subprocess.run(
-        [sys.executable, "-m", "unittest", "discover"],
-        cwd=str(ROOT),
-        text=True,
-        capture_output=True,
-        timeout=600,
+    before = audit_fingerprint()
+    # Redirect the default journal before importing any test modules.
+    # Explicit temporary paths used by individual tests remain supported.
+    runner = (
+        "import sys, unittest, action_audit; "
+        "action_audit._DEFAULT_PATH = sys.argv[1]; "
+        "unittest.main(module=None, argv=['unittest', 'discover'])"
     )
+    try:
+        with tempfile.TemporaryDirectory(prefix="pab-acceptance-") as directory:
+            result = subprocess.run(
+                [sys.executable, "-c", runner, str(pathlib.Path(directory) / "actions.jsonl")],
+                cwd=str(ROOT),
+                text=True,
+                capture_output=True,
+                timeout=600,
+            )
+    finally:
+        unchanged = before == audit_fingerprint()
+        report("working audit unchanged by tests", "PASS" if unchanged else "FAIL")
+    if not unchanged:
+        return True
     if result.returncode == 0:
         tail = (result.stderr or result.stdout).strip().splitlines()
         summary = tail[-1] if tail else "suite passed"
