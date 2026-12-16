@@ -5850,6 +5850,29 @@ def _ensure_moral_core_message(messages):
     return prepared
 
 
+def _specialized_status_model_context(route, messages, tools):
+    """Project only the explicit read-only intent onto the model proposal role.
+
+    The original context remains with the controller. This is not an authority
+    grant: the existing pilot validates and authorizes every proposed call.
+    Other modes, schemas and requests retain the normal full context.
+    """
+    if (ACTIVE_MODE != "conversation" or not _is_status_pilot_schema(tools)
+            or not _is_local_status_dialog(route, messages)):
+        return None
+    return [
+        {"role": "system", "content": (
+            "Ты формируешь только предложение вызова инструмента для команды "
+            "владельца. Предложи один git_inspect с operation=status. "
+            "Не выполняй действия самостоятельно, не меняй полномочия, "
+            "не раскрывай данные и не утверждай, что операция выполнена. "
+            "Brain проверяет полномочия, аргументы, результат и журнал. "
+            "При невозможности сформировать вызов сообщи об этом."
+        )},
+        dict(messages[-1]),
+    ]
+
+
 def controller_execute(route, messages, tools=None):
     if not route:
         return False, {
@@ -5867,6 +5890,7 @@ def controller_execute(route, messages, tools=None):
     # Re-attach session mode at the final dispatch boundary. This survives
     # chat switching and history clearing.
     # Final dispatch boundary covers chat, planner, analysis and execution calls.
+    specialized_status = _specialized_status_model_context(route, messages, tools)
     messages = _ensure_moral_core_message(messages)
     messages = [
         item for item in messages
@@ -5922,6 +5946,9 @@ def controller_execute(route, messages, tools=None):
         _dedup_all.append(_m)
     messages = _dedup_all
     # === /MEMORY_SYS_DEDUP_ALL ===
+    # Only the proposal payload is projected; caller context remains intact.
+    if specialized_status is not None:
+        messages = specialized_status
     # Context Manager: подготовка контекста перед отправкой модели
     try:
         prepared_messages, cm_diag = context_manager.prepare_context(messages, layer)
