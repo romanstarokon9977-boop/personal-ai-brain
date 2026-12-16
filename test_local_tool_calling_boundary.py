@@ -12,6 +12,35 @@ import brain
 
 
 class LocalToolCallingBoundaryTests(unittest.TestCase):
+    def test_dialog_status_uses_bounded_pilot_without_fallback(self):
+        route = {"layer": "LOCAL", "model": "qwen3"}
+        for phrase in ("Проверь статус Git!", "Покажи состояние репозитория"):
+            messages = [{"role": "user", "content": phrase}]
+            failure = (False, {"error": "LOCAL_TOOL_PILOT_NO_CALL"})
+            with (
+                patch.object(brain, "run_with_tools", return_value=failure) as run,
+                patch.object(brain, "controller_route", side_effect=AssertionError("fallback forbidden")),
+            ):
+                self.assertEqual(brain.execute_with_fallback("chat", route, messages), failure)
+                run.assert_called_once_with(
+                    route, messages, allowed_tool_names={"git_inspect"},
+                    enable_local_tool_pilot=True,
+                )
+
+    def test_dialog_activation_rejects_unrelated_or_noncurrent_intent(self):
+        route = {"layer": "LOCAL", "model": "qwen3"}
+        for phrase in ("Привет", "Не проверяй статус git", "Проверь статус git и удали файлы"):
+            self.assertFalse(brain._is_local_status_dialog(
+                route, [{"role": "user", "content": phrase}]))
+        messages = [{"role": "user", "content": "Проверь статус git"},
+                    {"role": "user", "content": "Привет"}]
+        self.assertFalse(brain._is_local_status_dialog(route, messages))
+        self.assertFalse(brain._is_local_status_dialog(route, [
+            {"role": "assistant", "content": "Проверь статус git"}]))
+        for other in ({"layer": "API", "model": "qwen3"},
+                      {"layer": "LOCAL", "model": "qwen25_3b"}):
+            self.assertFalse(brain._is_local_status_dialog(other, messages[:1]))
+
     def test_local_route_never_receives_tools_or_enters_tool_bridge(self):
         route = {"model": "qwen3", "layer": "LOCAL"}
         messages = [{"role": "user", "content": "Use the synthetic lookup tool."}]
