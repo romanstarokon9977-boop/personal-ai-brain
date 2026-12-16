@@ -5339,6 +5339,35 @@ def _reset_slot(url, timeout=2):
         pass
 
 
+def _is_status_pilot_schema(tools):
+    return tools == [{"type": "function", "function": {
+        "name": "git_inspect", "description": "Read repository status only",
+        "parameters": {"type": "object", "properties": {
+            "operation": {"type": "string", "enum": ["status"]}},
+            "required": ["operation"], "additionalProperties": False}}}]
+
+
+def _local_pilot_context_metrics(service, messages, tools):
+    """Local tokenizer only; report sizes, never prompt text."""
+    blocks = []
+    for index, message in enumerate(messages):
+        content = str(message.get("content", ""))
+        blocks.append((f"message_{index}", content))
+    blocks.append(("tool_schema", json.dumps(tools, ensure_ascii=False)))
+    for label, content in blocks:
+        tokens = None
+        try:
+            response = requests.post(service["url"] + "/tokenize",
+                                     json={"content": content}, timeout=3)
+            if response.status_code == 200:
+                values = response.json().get("tokens")
+                if isinstance(values, list):
+                    tokens = len(values)
+        except (requests.RequestException, ValueError, AttributeError):
+            pass
+        print(f"  [LOCAL_CONTEXT] {label}: chars={len(content)}, tokens={tokens}")
+
+
 def ask_local_model(service, messages, tools=None):
     """Запрос к локальной OpenAI-compatible llama-server."""
     url = service["url"] + "/v1/chat/completions"
@@ -5359,7 +5388,10 @@ def ask_local_model(service, messages, tools=None):
 
 
 
-    for attempt in range(2):
+    pilot = _is_status_pilot_schema(tools)
+    if pilot:
+        _local_pilot_context_metrics(service, messages, tools)
+    for attempt in range(1 if pilot else 2):
         try:
 
 
@@ -5382,6 +5414,7 @@ def ask_local_model(service, messages, tools=None):
         return False, {
             "error": last_error,
             "time": time.time() - started,
+            "http_attempts": attempt + 1,
         }
 
     elapsed = time.time() - started
@@ -5437,6 +5470,7 @@ def ask_local_model(service, messages, tools=None):
         "time": elapsed,
         "tool_calls": tool_calls,
         "token_metrics": token_metrics,
+        "http_attempts": attempt + 1,
     }
 
 
@@ -5954,11 +5988,7 @@ def controller_execute(route, messages, tools=None):
 
         # Only the exact canonical Moral Core block is compacted, and only
         # for the bounded Qwen3 pilot schema. Preserve all words and rules.
-        if (model_id == "qwen3" and tools == [{"type": "function", "function": {
-                "name": "git_inspect", "description": "Read repository status only",
-                "parameters": {"type": "object", "properties": {
-                    "operation": {"type": "string", "enum": ["status"]}},
-                    "required": ["operation"], "additionalProperties": False}}}]):
+        if model_id == "qwen3" and _is_status_pilot_schema(tools):
             local_messages = context_manager.compact_local_pilot_context(local_messages)
 
 
@@ -7300,7 +7330,7 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
             # Report a failed terminal state even if the caller rejects a
             # model response or policy pre-check before tool execution.
             _record_cycle_stage(
-                "END", "FAILED", error_code="TOOL_EXECUTION_FAILED",
+                "END", "FAILED", error_code=error,
                 elapsed_ms=round((_pilot_time.monotonic() - _cycle_started) * 1000),
             )
             return False, {
@@ -7322,6 +7352,7 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
         ok, first = controller_execute(route, working_messages, tools=tools_for_api)
         _first_ms = round((_pilot_time.monotonic() - _pilot_start) * 1000)
         if not _record_cycle_stage("MODEL_REQUEST", "SUCCESS" if ok else "FAILED",
+                                   error_code=None if ok else "LOCAL_TOOL_PILOT_MODEL_FAILED",
                                    elapsed_ms=_first_ms):
             return _pilot_stop("LOCAL_TOOL_PILOT_AUDIT_FAILED", first_ms=_first_ms)
         if not ok or not isinstance(first, dict):
@@ -7622,9 +7653,20 @@ def _is_local_status_dialog(route, messages):
 
 def _local_status_context(messages):
     """Keep system rules and protected memory, not unrelated dialogue or recall."""
-    return [m for m in messages[:-1]
-            if m.get("role") == "system"
-            and m.get("name") not in {"chat_recall", "history_summary"}] + [messages[-1]]
+    scoped = []
+    seen = set()
+    for m in messages[:-1]:
+        if m.get("role") != "system" or m.get("name") in {"chat_recall", "history_summary"}:
+            continue
+        content = m.get("content", "")
+        if m.get("name") == "memory" and isinstance(content, str):
+            content = context_manager._trim_memory_to_core(content, max_chars=0)
+            m = {**m, "content": content}
+        key = (m.get("name"), str(content))
+        if key not in seen:
+            seen.add(key)
+            scoped.append(m)
+    return scoped + [messages[-1]]
 
 
 def _local_status_failure_message(result):
