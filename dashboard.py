@@ -98,6 +98,9 @@ def _sanitize_snapshot(snapshot):
     return {
         "brain": "RUNNING" if snapshot.get("brain") == "RUNNING" else "UNKNOWN",
         "model": _safe_label(snapshot.get("model"), "не выбрана"),
+        "selected_model": _safe_label(snapshot.get("selected_model"), "не выбрана"),
+        "selection_mode": "MANUAL" if snapshot.get("selection_mode") == "MANUAL" else "AUTO" if snapshot.get("selection_mode") == "AUTO" else "UNKNOWN",
+        "selected_layer": _safe_label(snapshot.get("selected_layer"), "неизвестен"),
         "provider": _safe_label(snapshot.get("provider"), "неизвестен"),
         "requests": _safe_count(snapshot.get("requests")),
         "successes": _safe_count(snapshot.get("successes")),
@@ -188,6 +191,9 @@ def build_dashboard_snapshot(
     snapshot = {
         "brain": "RUNNING",
         "model": _safe_label(router_state.get("active_model"), "не выбрана"),
+        "selected_model": router_state.get("model_lock"),
+        "selection_mode": router_state.get("controller_mode", "AUTO"),
+        "selected_layer": router_state.get("model_lock_layer"),
         "provider": _safe_label(router_state.get("active_provider"), "неизвестен"),
         "requests": _safe_count(router_state.get("total_requests")),
         "successes": _safe_count(router_state.get("successful_requests")),
@@ -237,8 +243,10 @@ def render_dashboard(snapshot: dict) -> str:
     return "\n".join([
         "╔════ PERSONAL AI BRAIN ════╗",
         f"Система: {safe['brain']}",
-        f"Модель: {safe['model']}",
-        f"Провайдер: {safe['provider']}",
+        f"Выбор: {safe['selection_mode']}",
+        f"Выбранная модель: {safe['selected_model']} · {safe['selected_layer']}",
+        f"Последняя модель: {safe['model']}",
+        f"Последний провайдер: {safe['provider']}",
         (
             f"Запросы: {safe['successes']}/{safe['requests']} OK"
             f" · ошибок {safe['failures']}"
