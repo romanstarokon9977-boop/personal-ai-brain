@@ -93,7 +93,7 @@ import action_audit
 import git_readonly
 import skills_manager
 from command_menu import render_command_menu
-from intent_resolver import read_only_command
+from intent_resolver import read_only_command, model_command
 import tool_catalog as phase4_tool_catalog
 import tool_proposals as phase4_tool_proposals
 import tool_proposal_manager as phase4_proposal_manager
@@ -2065,7 +2065,11 @@ def show_status():
         _status_model_names.get(_active_model_raw)
         or _active_model_raw.split("/")[-1].replace(":free", "")
     )
-    print(f"Активная модель: {_active_model_display}")
+    _selected = state.get("model_lock")
+    print(f"Режим выбора   : {state.get('controller_mode', 'AUTO')}")
+    print(f"Выбранная модель: {_status_model_names.get(_selected, _selected) or 'автовыбор'}")
+    print(f"Слой выбора    : {state.get('model_lock_layer') or 'не выбран'}")
+    print(f"Последняя модель: {_active_model_display}")
 
     print(
         "Провайдер      : "
@@ -3950,8 +3954,9 @@ def main():
             handle_run_command(question)
             continue
 
+        _model_intent_command = model_command(question)
         controller_result = controller_handle_model_command(
-            question
+            _model_intent_command or question
         )
 
         if controller_result is not None:
@@ -3966,7 +3971,18 @@ def main():
                 "qwen25_3b": "Qwen 2.5 3B",
             }
 
-            if _cr_layer == "LOCAL" and _cr_model:
+            if controller_result.get("error"):
+                print(f"⚠ Ошибка управления моделью: {controller_result['error']}")
+            elif "local_models" in controller_result:
+                for _entry in controller_result["local_models"]:
+                    _name = _local_display.get(_entry["name"], _entry["name"])
+                    _availability = "разрешена" if _entry["enabled"] else "отключена"
+                    print(f"  {_name} — {_availability}")
+            elif "mode" in controller_result and not _cr_message:
+                print(f"Режим выбора: {controller_result['mode']}")
+                print(f"Выбранная модель: {_local_display.get(_cr_model, _cr_model) or 'автовыбор'}")
+                print(f"Слой: {_cr_layer or 'не выбран'}")
+            elif _cr_layer == "LOCAL" and _cr_model:
                 _display_name = _local_display.get(_cr_model, _cr_model)
                 print(f"📱 {_display_name} активна")
             elif _cr_lock == "AUTO":

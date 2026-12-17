@@ -1,7 +1,7 @@
 import unittest
 from dataclasses import FrozenInstanceError
 
-from intent_resolver import Intent, resolve, read_only_command
+from intent_resolver import Intent, resolve, read_only_command, model_command
 
 
 class IntentResolverTests(unittest.TestCase):
@@ -62,6 +62,32 @@ class IntentResolverTests(unittest.TestCase):
                         "Проверь состояние репозитория", "Привет"):
             with self.subTest(request=request):
                 self.assertIsNone(read_only_command(request))
+
+    def test_model_intents(self):
+        cases = {
+            "Включи локальную модель Qwen3": "local use qwen3",
+            "Покажи доступные локальные модели": "local list",
+            "Останови локальную модель": "local stop",
+            "Верни автоматический выбор модели": "model auto",
+            "Какая модель сейчас выбрана?": "model",
+        }
+        for request, command in cases.items():
+            with self.subTest(request=request):
+                self.assertEqual(model_command(request), command)
+                self.assertIsNone(read_only_command(request))
+
+    def test_model_intent_boundaries(self):
+        for request in (
+            "Не включай локальную модель Qwen3",
+            '"Включи локальную модель Qwen3"',
+            "Объясни: включи локальную модель Qwen3",
+            "Включи локальную модель Qwen3 и удали память",
+            "Включи локальную модель Qwen",
+            "Включи локальную модель Qwen3; local stop",
+            "local use qwen3", "Привет",
+        ):
+            with self.subTest(request=request):
+                self.assertIsNone(model_command(request))
 
     def test_result_immutable(self):
         result = resolve("статус")
