@@ -13,6 +13,11 @@ class Intent(str, Enum):
     TASK_LIST = "task_list"
     CHAT_LIST = "chat_list"
     MEMORY_STATUS = "memory_status"
+    MODEL_STATUS = "model_status"
+    LOCAL_LIST = "local_list"
+    LOCAL_QWEN3 = "local_qwen3"
+    LOCAL_STOP = "local_stop"
+    MODEL_AUTO = "model_auto"
     AMBIGUOUS = "ambiguous"
 
 
@@ -25,6 +30,11 @@ class Resolution:
 # Deliberately bounded grammar, not a semantic classifier.
 # Full matches prevent instructions embedded in quotations or longer requests.
 _RULES = (
+    (Intent.MODEL_STATUS, r"(?:какая модель сейчас выбрана|покажи выбранную модель)"),
+    (Intent.LOCAL_LIST, r"(?:покажи (?:доступные |список )?локальные модели|какие локальные модели доступны)"),
+    (Intent.LOCAL_QWEN3, r"(?:включи|выбери|запусти) локальную модель qwen3"),
+    (Intent.LOCAL_STOP, r"останови локальн(?:ую модель|ые модели|ый сервер)"),
+    (Intent.MODEL_AUTO, r"(?:верни|включи) автоматический (?:выбор модели|подбор модели)"),
     (Intent.SYSTEM_STATUS, r"(?:статус|status|(?:покажи|проверь) (?:текущий )?(?:статус|состояние) (?:системы|brain|брейна)|каково (?:текущее )?состояние (?:системы|brain|брейна))"),
     (Intent.AUDIT_VERIFY, r"(?:журнал проверить|audit verify|(?:проверь|проверить) (?:целостность )?журнал(?:а)?(?: (?:действий|аудита))?)"),
     (Intent.HELP, r"(?:меню команд|покажи (?:меню|список) команд|какие команды доступны)"),
@@ -35,7 +45,7 @@ _RULES = (
 
 
 def resolve(text: str) -> Resolution:
-    """Recognize only direct, single-line, bounded read-only requests.
+    """Recognize only direct, single-line, bounded system requests.
 
     Unknown text remains CHAT. This result is not permission to execute.
     No provider, history, filesystem, or network is consulted.
@@ -71,3 +81,18 @@ _READ_ONLY_COMMANDS = {
 def read_only_command(text: str) -> str | None:
     """Return an existing read-only CLI command, or leave input untouched."""
     return _READ_ONLY_COMMANDS.get(resolve(text).intent)
+
+
+# Explicit direct-terminal model commands only. No free-form model aliases.
+_MODEL_COMMANDS = {
+    Intent.MODEL_STATUS: "model",
+    Intent.LOCAL_LIST: "local list",
+    Intent.LOCAL_QWEN3: "local use qwen3",
+    Intent.LOCAL_STOP: "local stop",
+    Intent.MODEL_AUTO: "model auto",
+}
+
+
+def model_command(text: str) -> str | None:
+    """Translate explicit user model intent, not model output or history."""
+    return _MODEL_COMMANDS.get(resolve(text).intent)
