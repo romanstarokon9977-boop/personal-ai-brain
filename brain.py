@@ -3958,7 +3958,7 @@ def main():
             continue
 
         _model_intent_command = model_command(question)
-        _cloud_model_id = cloud_model_id(question)
+        _cloud_model_id = cloud_model_id(question, GEMINI_MODELS)
         controller_result = (
             controller_switch(_cloud_model_id, exact_cloud=True)
             if _cloud_model_id is not None
