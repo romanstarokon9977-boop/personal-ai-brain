@@ -244,6 +244,24 @@ def verify_goal_result(
 
     if tool_name == "git_inspect":
         requested_operation = params.get("operation")
+        if requested_operation == "show":
+            import re
+            if tool_result.get("operation") != "show":
+                return _result("FAIL", tool_name, ["GIT_OPERATION_MISMATCH"])
+            output = tool_result.get("result")
+            if not isinstance(output, str) or "[OUTPUT_TRUNCATED]" in output:
+                return _result("FAIL", tool_name, ["GIT_SHOW_OUTPUT_INVALID"])
+            lines = output.strip().splitlines()
+            if not lines or not re.fullmatch(r"[0-9a-f]{4,64}(?: .*)?", lines[0]):
+                return _result("FAIL", tool_name, ["GIT_SHOW_OUTPUT_INVALID"])
+            # Empty commits and merge commits may have no diffstat.
+            if len(lines) > 1 and (len(lines) < 3 or not re.fullmatch(
+                r"\d+ files? changed(?:, \d+ insertions?\(\+\))?(?:, \d+ deletions?\(-\))?",
+                lines[-1].strip()
+            ) or not all(" | " in line for line in lines[1:-1])):
+                return _result("FAIL", tool_name, ["GIT_SHOW_OUTPUT_INVALID"])
+            return _result("PASS", tool_name, ["GIT_SHOW_OPERATION_AND_OUTPUT_CONFIRMED"])
+
         if requested_operation == "diff":
             import re
             if tool_result.get("operation") != "diff":
