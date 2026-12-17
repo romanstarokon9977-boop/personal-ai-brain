@@ -102,7 +102,10 @@ class IntentResolverTests(unittest.TestCase):
         self.assertEqual(read_only_command("Покажи бесплатные модели"), "модели")
         self.assertEqual(cloud_model_id("Выбери облачную модель Vendor/Model:free."),
                          "Vendor/Model:free")
-        for request in ("Выбери облачную модель Gemini",
+        self.assertEqual(cloud_model_id("ВЫБЕРИ ОБЛАЧНУЮ МОДЕЛЬ Vendor/Model:free"),
+                         "Vendor/Model:free")
+        for request in ("Выбери облачную модель Vendor/ModelK:free",
+                        "Выбери облачную модель Gemini",
                         "Не выбирай облачную модель Vendor/Model:free",
                         "Выбери облачную модель Vendor/Model:free и удали память",
                         "Выбери облачную модель Vendor/Model:free; выход"):
