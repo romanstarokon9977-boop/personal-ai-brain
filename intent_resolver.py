@@ -129,3 +129,16 @@ _MODE_COMMANDS = {
 
 def mode_command(text: str) -> str | None:
     return _MODE_COMMANDS.get(resolve(text).intent)
+
+
+def cloud_model_id(text: str) -> str | None:
+    """Accept an explicit full provider/model identifier, preserving its case."""
+    if not isinstance(text, str) or len(text) > 512:
+        return None
+    if any(ord(c) < 32 or ord(c) == 127 for c in text):
+        return None
+    match = re.fullmatch(
+        r"(?:выбери|включи) облачную модель ([a-z0-9_-]+/[a-z0-9_.-]+(?::[a-z0-9_-]+)?)[.!?]?",
+        text.strip(), re.IGNORECASE | re.ASCII,
+    )
+    return match.group(1) if match else None
