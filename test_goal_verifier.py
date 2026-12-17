@@ -192,13 +192,27 @@ class GoalVerifierTests(unittest.TestCase):
         self.assertEqual(result["status"], "FAIL")
         self.assertIn("GIT_STATUS_OUTPUT_TRUNCATED", result["reasons"])
 
-    def test_other_git_inspection_operations_remain_uncertain(self):
+    def test_unknown_git_inspection_operation_remains_uncertain(self):
         result = goal_verifier.verify_goal_result(
-            "Inspect show", "git_inspect", {"operation": "show"},
-            {"ok": True, "result": "diff --stat", "error": None, "operation": "show"},
+            "Inspect unknown", "git_inspect", {"operation": "unknown"},
+            {"ok": True, "result": "diff --stat", "error": None, "operation": "unknown"},
         )
         self.assertEqual(result["status"], "UNCERTAIN")
         self.assertIn("GIT_OPERATION_POSTCONDITION_UNSUPPORTED", result["reasons"])
+
+    def test_git_show_verification(self):
+        for operation, output, expected in (
+            ("show", "7c1e4a3 Latest commit\n brain.py | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)", "PASS"),
+            ("show", "7c1e4a3 Empty commit", "PASS"),
+            ("log", "7c1e4a3 Latest commit", "FAIL"),
+            ("show", "(no output)", "FAIL"),
+            ("show", "not-a-hash commit", "FAIL"),
+            ("show", "7c1e4a3 Latest commit\n arbitrary text", "FAIL"),
+            ("show", "7c1e4a3 Latest commit\n[OUTPUT_TRUNCATED]", "FAIL"),
+        ):
+            result = goal_verifier.verify_goal_result("Inspect HEAD", "git_inspect", {"operation": "show"},
+                {"ok": True, "operation": operation, "result": output})
+            self.assertEqual(result["status"], expected)
 
     def test_git_diff_verification(self):
         for operation, output, expected in (
