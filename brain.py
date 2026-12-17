@@ -93,7 +93,7 @@ import action_audit
 import git_readonly
 import skills_manager
 from command_menu import render_command_menu
-from intent_resolver import read_only_command, model_command, mode_command, cloud_model_id, inspection_command
+from intent_resolver import read_only_command, model_command, mode_command, cloud_model_id, inspection_command, chat_task_command
 import tool_catalog as phase4_tool_catalog
 import tool_proposals as phase4_tool_proposals
 import tool_proposal_manager as phase4_proposal_manager
@@ -3880,6 +3880,10 @@ def main():
 
         # Direct terminal input only; preserve original question and all
         # existing handlers, permissions and routing for unmatched input.
+        _chat_task_command = chat_task_command(question)
+        if _chat_task_command is not None:
+            question = _chat_task_command
+            command = question.lower()
         _resolved_command = read_only_command(question)
         if _resolved_command is not None:
             command = _resolved_command

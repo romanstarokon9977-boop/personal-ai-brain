@@ -179,3 +179,28 @@ def inspection_command(text: str) -> str | None:
     if match and match.group(1).isascii():
         return "задача " + match.group(1).lower()
     return None
+
+
+def chat_task_command(text: str) -> str | None:
+    """Translate explicit terminal requests; preserve user payload verbatim."""
+    if not isinstance(text, str) or len(text) > 512:
+        return None
+    if any(ord(c) < 32 or ord(c) == 127 for c in text):
+        return None
+    text = text.strip()
+    rules = (
+        (r"создай новый чат", "новый чат"),
+        (r'создай (?:новый )?чат(?: с названием)? (.+)', "новый чат "),
+        (r'переименуй (?:текущий |активный )?чат в (.+)', "чат название "),
+        (r"открой чат (?:номер )?([1-9][0-9]{0,8})[.!?]?", "чат "),
+        (r"создай задачу(?: с названием)? (.+)", "задача создать "),
+        (r"начни задачу ([0-9a-f]{8})[.!?]?", "задача начать "),
+        (r"продолжи задачу ([0-9a-f]{8})[.!?]?", "задача продолжить "),
+        (r"прерви задачу ([0-9a-f]{8})[.!?]?", "задача прервать "),
+        (r"заверши задачу ([0-9a-f]{8})[.!?]?", "задача завершить "),
+    )
+    for pattern, prefix in rules:
+        match = re.fullmatch(pattern, text, re.IGNORECASE)
+        if match:
+            return prefix + (match.group(1).strip() if match.lastindex else "")
+    return None
