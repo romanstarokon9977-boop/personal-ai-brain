@@ -93,7 +93,7 @@ import action_audit
 import git_readonly
 import skills_manager
 from command_menu import render_command_menu
-from intent_resolver import read_only_command, model_command
+from intent_resolver import read_only_command, model_command, mode_command, cloud_model_id
 import tool_catalog as phase4_tool_catalog
 import tool_proposals as phase4_tool_proposals
 import tool_proposal_manager as phase4_proposal_manager
@@ -3955,8 +3955,11 @@ def main():
             continue
 
         _model_intent_command = model_command(question)
-        controller_result = controller_handle_model_command(
-            _model_intent_command or question
+        _cloud_model_id = cloud_model_id(question)
+        controller_result = (
+            controller_switch(_cloud_model_id, exact_cloud=True)
+            if _cloud_model_id is not None
+            else controller_handle_model_command(_model_intent_command or question)
         )
 
         if controller_result is not None:
@@ -4015,8 +4018,9 @@ def main():
             handle_cloud_consent_command(command)
             continue
 
-        if command == "режим" or command.startswith("режим "):
-            handle_mode_command(question, messages)
+        _mode_intent_command = mode_command(question)
+        if _mode_intent_command or command == "режим" or command.startswith("режим "):
+            handle_mode_command(_mode_intent_command or question, messages)
             continue
 
         if command in {"панель web", "dashboard web"}:
@@ -6168,7 +6172,7 @@ def controller_execute(route, messages, tools=None):
     }
 
 
-def controller_switch(model_name):
+def controller_switch(model_name, *, exact_cloud=False):
     key = str(model_name).strip().lower()
 
     if not key:
@@ -6182,7 +6186,7 @@ def controller_switch(model_name):
 
     local_name = LOCAL_MODEL_ALIASES.get(lookup_key)
 
-    if local_name:
+    if local_name and not exact_cloud:
         if local_name not in LOCAL_MODEL_SERVICES:
             return {
                 "error": "UNKNOWN_LOCAL_MODEL",
@@ -6209,7 +6213,7 @@ def controller_switch(model_name):
             matched_id = candidate_id
             break
 
-    if not matched_id:
+    if not matched_id and not exact_cloud:
         for candidate_id in free_ids:
             if key in candidate_id.lower():
                 matched_id = candidate_id
