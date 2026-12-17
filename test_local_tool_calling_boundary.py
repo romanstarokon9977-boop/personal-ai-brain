@@ -187,7 +187,7 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
     def _pilot_call(name="git_inspect", arguments='{"operation":"status"}'):
         return {"id": "local-pilot-1", "function": {"name": name, "arguments": arguments}}
 
-    def _pilot(self, tool_calls, *, final="Repository status confirmed.", tool_result=None, model="qwen3", audit_ok=True, phrase="Check the git repository status."):
+    def _pilot(self, tool_calls, *, final="Repository status confirmed.", tool_result=None, model="qwen3", audit_ok=True, phrase="Check the git repository status.", interrupt=False):
         route = {"model": model, "layer": "LOCAL"}
         messages = [{"role": "user", "content": phrase}]
         first = {"answer": "", "tool_calls": tool_calls, "model": model,
@@ -198,6 +198,9 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
 
         def controller(route, history, tools=None):
             requests.append((route, list(history), tools))
+            if interrupt:
+                import signal
+                signal.raise_signal(signal.SIGINT)
             return True, first if len(requests) == 1 else second
 
         def execute(call, last_user=""):
@@ -240,6 +243,24 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
             guard_calls = guard.call_args_list
             self._last_pilot_audit_calls = audit.call_args_list
         return result, requests, checks, guard_calls
+
+    def test_real_sigint_closes_pilot_cycle(self):
+        import signal
+        previous = signal.getsignal(signal.SIGINT)
+        try:
+            signal.signal(signal.SIGINT, signal.default_int_handler)
+            (ok, result), requests, checks, guards = self._pilot(
+                [self._pilot_call()], interrupt=True)
+        finally:
+            signal.signal(signal.SIGINT, previous)
+        self.assertFalse(ok)
+        self.assertEqual(result["error"], "LOCAL_GIT_PLAN_INTERRUPTED")
+        self.assertEqual(len(requests), 1)
+        self.assertFalse(checks)
+        self.assertFalse(guards)
+        self.assertEqual([x.kwargs["stage"] for x in self._last_pilot_audit_calls],
+                         ["START", "END"])
+        self.assertEqual(self._last_pilot_audit_calls[-1].kwargs["outcome"], "FAILED")
 
     def test_pilot_context_compaction_preserves_rules_and_user_content(self):
         from moral_core import MORAL_CORE_INSTRUCTIONS
@@ -511,6 +532,22 @@ class LocalGitMultistepTests(unittest.TestCase):
         complete.assert_called_once_with("test")
         self.assertIn("Подтверждено шагов: 3", result["answer"])
 
+    def test_sigint_handler_restored_after_plan(self):
+        import signal
+        previous = signal.getsignal(signal.SIGINT)
+        def shutdown(signum, frame):
+            raise AssertionError("global shutdown must not run")
+        def execute(*args):
+            self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
+            return False, {"error": "synthetic"}
+        try:
+            signal.signal(signal.SIGINT, shutdown)
+            with patch.object(brain, "_run_local_git_multistep_impl", side_effect=execute):
+                self.assertFalse(brain._run_local_git_multistep({}, [])[0])
+            self.assertIs(signal.getsignal(signal.SIGINT), shutdown)
+        finally:
+            signal.signal(signal.SIGINT, previous)
+
     def test_failure_matrix_stops_without_retry_or_fallback(self):
         route = {"layer": "LOCAL", "model": "qwen3"}
         messages = [{"role": "user", "content":
@@ -527,7 +564,8 @@ class LocalGitMultistepTests(unittest.TestCase):
                     operations.append(op)
                     second = len(operations) == 2
                     if second and scenario == "interrupt":
-                        raise KeyboardInterrupt()
+                        import signal
+                        signal.raise_signal(signal.SIGINT)
                     if second and scenario in {"model", "denied", "unverified"}:
                         return False, {"error": {
                             "model": "LOCAL_TOOL_PILOT_MODEL_FAILED",
