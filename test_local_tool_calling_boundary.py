@@ -511,6 +511,79 @@ class LocalGitMultistepTests(unittest.TestCase):
         complete.assert_called_once_with("test")
         self.assertIn("Подтверждено шагов: 3", result["answer"])
 
+    def test_failure_matrix_stops_without_retry_or_fallback(self):
+        route = {"layer": "LOCAL", "model": "qwen3"}
+        messages = [{"role": "user", "content":
+                     "Проверь состояние репозитория, покажи последний коммит и историю изменений."}]
+        for scenario in ("model", "denied", "unverified", "missing_proof",
+                         "duplicate_cycle", "duplicate_events", "wrong_operation",
+                         "checkpoint_before", "checkpoint_after", "interrupt"):
+            with self.subTest(scenario=scenario):
+                operations = []
+                checkpoints = []
+
+                def run(route_arg, scoped, **kwargs):
+                    op = brain._local_git_dialog_operation(route_arg, scoped)
+                    operations.append(op)
+                    second = len(operations) == 2
+                    if second and scenario == "interrupt":
+                        raise KeyboardInterrupt()
+                    if second and scenario in {"model", "denied", "unverified"}:
+                        return False, {"error": {
+                            "model": "LOCAL_TOOL_PILOT_MODEL_FAILED",
+                            "denied": "LOCAL_TOOL_PILOT_UNAUTHORIZED_TOOL",
+                            "unverified": "LOCAL_TOOL_PILOT_UNVERIFIED",
+                        }[scenario]}
+                    proof = {"terminal": "SUCCESS", "goal_status": "PASS",
+                             "cycle_id": str(len(operations)), "audit_event_id": "3",
+                             "event_ids": [str(i) for i in range(7)]}
+                    if second and scenario == "missing_proof":
+                        proof.pop("goal_status")
+                    if second and scenario == "duplicate_cycle":
+                        proof["cycle_id"] = "1"
+                    if second and scenario == "duplicate_events":
+                        proof["event_ids"] = ["3"] * 7
+                    if second and scenario == "wrong_operation":
+                        op = "diff"
+                    return True, {"answer": f"Проверенный результат git_inspect {op}:\nresult",
+                                  "local_pilot_evidence": proof}
+
+                def persist(task_id, **kwargs):
+                    checkpoint = kwargs["checkpoint"]
+                    checkpoints.append(checkpoint["phase"])
+                    if checkpoint["step_id"] == "git_show" and (
+                        (scenario == "checkpoint_before" and checkpoint["phase"] == "step_started")
+                        or (scenario == "checkpoint_after" and checkpoint["phase"] == "step_verified")
+                    ):
+                        raise OSError("synthetic checkpoint failure")
+
+                with (
+                    patch.object(brain, "ACTIVE_MODE", "conversation"),
+                    patch.object(brain, "run_with_tools", side_effect=run),
+                    patch.object(brain.task_manager, "create_task", return_value={"id": "test"}),
+                    patch.object(brain.task_manager, "start_task"),
+                    patch.object(brain.task_manager, "update_progress", side_effect=persist),
+                    patch.object(brain.task_manager, "get_task", return_value={"status": "active"}),
+                    patch.object(brain.task_manager, "interrupt_task") as interrupt,
+                    patch.object(brain.task_manager, "complete_task") as complete,
+                    patch.object(brain, "controller_route", side_effect=AssertionError("fallback")),
+                ):
+                    ok, result = brain.execute_with_fallback("chat", route, messages)
+                self.assertFalse(ok)
+                self.assertEqual(operations, ["status"] if scenario == "checkpoint_before"
+                                 else ["status", "show"])
+                self.assertEqual(result["local_git_task_id"], "test")
+                partial = result["local_git_partial_answers"]
+                self.assertEqual(len(partial), 2 if scenario == "checkpoint_after" else 1)
+                self.assertIn("git_inspect status", partial[0])
+                self.assertNotIn("execution_completed", checkpoints)
+                complete.assert_not_called()
+                interrupt.assert_called_once_with("test")
+                if scenario == "interrupt":
+                    self.assertEqual(result["error"], "LOCAL_GIT_PLAN_INTERRUPTED")
+                if scenario.startswith("checkpoint_"):
+                    self.assertEqual(result["error"], "CHECKPOINT_WRITE_FAILED")
+
     def test_activation_is_exact_and_local(self):
         phrase = "Проверь состояние репозитория, покажи последний коммит и историю изменений."
         messages = [{"role": "user", "content": phrase}]

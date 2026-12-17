@@ -7742,15 +7742,19 @@ def _run_local_git_multistep(route, messages):
                 enable_local_tool_pilot=True,
             )
             if not ok or not isinstance(result, dict):
-                return {"ok": False, "error": "LOCAL_GIT_STEP_FAILED"}
+                return {"ok": False, "error": (result.get("error") or "LOCAL_GIT_STEP_FAILED")
+                        if isinstance(result, dict) else "LOCAL_GIT_STEP_FAILED"}
             proof = result.get("local_pilot_evidence", {})
             if (not isinstance(proof, dict) or proof.get("terminal") != "SUCCESS"
                     or proof.get("goal_status") != "PASS"
                     or not isinstance(proof.get("cycle_id"), str)
                     or not proof["cycle_id"]
+                    or proof["cycle_id"] in proofs.values()
                     or not proof.get("audit_event_id")
                     or not isinstance(proof.get("event_ids"), list)
                     or len(proof["event_ids"]) != 7
+                    or any(not isinstance(e, str) or not e for e in proof["event_ids"])
+                    or len(set(proof["event_ids"])) != 7
                     or proof["audit_event_id"] not in proof["event_ids"]
                     or not isinstance(result.get("answer"), str)
                     or not result["answer"].startswith(
@@ -7787,11 +7791,13 @@ def _run_local_git_multistep(route, messages):
                 "time": time.monotonic() - started,
             }
         error = report.get("reason", "LOCAL_GIT_PLAN_PAUSED")
+    except KeyboardInterrupt:
+        error = "LOCAL_GIT_PLAN_INTERRUPTED"
     except Exception:
         error = "LOCAL_GIT_PLAN_PERSISTENCE_OR_EXECUTION_FAILED"
     if task_id:
         try:
-            if task_manager.get_task(task_id).get("status") == "active":
+            if task_manager.get_task(task_id).get("status") in {"pending", "active"}:
                 task_manager.interrupt_task(task_id)
         except Exception:
             error = "LOCAL_GIT_PLAN_INTERRUPT_PERSISTENCE_FAILED"
