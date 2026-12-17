@@ -14,7 +14,7 @@ from dashboard import sanitize_dashboard_snapshot
 
 
 _ALLOWED_FIELDS = frozenset({
-    "brain", "model", "provider", "requests", "successes", "failures",
+    "brain", "model", "provider", "selected_model", "selection_mode", "selected_layer", "requests", "successes", "failures",
     "free_models", "memory_total", "memory_categories", "task_total",
     "task_statuses", "task_priorities", "tools_total", "tools_enabled",
     "local_processes", "mcp_alive", "candidate_count",
@@ -51,7 +51,7 @@ button{border:1px solid #42536c;border-radius:12px;background:#24344b;color:#fff
 </header>
 <div class="grid">
  <section class="card"><div class="k">Система</div><div id="brain" class="v">—</div><div id="mcp" class="small">MCP: —</div></section>
- <section class="card"><div class="k">Модель</div><div id="model" class="v">—</div><div id="provider" class="small">—</div></section>
+ <section class="card"><div class="k">Последняя модель</div><div id="model" class="v">—</div><div id="provider" class="small">—</div><div class="k">Выбор модели</div><div id="selected" class="small">—</div></section>
  <section class="card"><div class="k">Запросы</div><div id="requests" class="v">—</div><div id="failures" class="small">—</div></section>
  <section class="card"><div class="k">Память</div><div id="memory" class="v">—</div><div id="categories" class="small">—</div></section>
  <section class="card"><div class="k">Задачи</div><div id="tasks" class="v">—</div><div id="task-statuses" class="small">—</div></section>
@@ -78,6 +78,7 @@ button{border:1px solid #42536c;border-radius:12px;background:#24344b;color:#fff
      set("brain", d.brain);
      set("model", d.model);
      set("provider", d.provider);
+     set("selected", d.selection_mode + " · " + d.selected_model + " · " + d.selected_layer);
      set("requests", String(d.successes || 0) + " / " + String(d.requests || 0) + " успешно");
      set("failures", "Ошибок: " + String(d.failures || 0) + " · free-моделей: " + String(d.free_models || 0));
      set("memory", (d.memory_total == null ? "н/д" : String(d.memory_total)) + " записей");
