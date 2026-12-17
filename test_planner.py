@@ -275,5 +275,46 @@ class PlannerValidationTests(unittest.TestCase):
             )
 
 
+class LocalGitPlanTests(unittest.TestCase):
+    def test_preserves_authorized_order_and_dependencies(self):
+        operations = ["status", "show", "log", "diff"]
+        plan = planner.build_local_git_plan("Inspect repository", operations)
+        steps = plan["steps"]
+        self.assertEqual([s["id"] for s in steps],
+                         ["git_" + op for op in operations])
+        self.assertEqual([s["depends_on"] for s in steps],
+                         [[], ["git_status"], ["git_show"], ["git_log"]])
+        self.assertEqual(plan["status"], "pending")
+        for step, operation in zip(steps, operations):
+            self.assertEqual(step["status"], "pending")
+            self.assertEqual(step["evidence"], {})
+            self.assertEqual(step["acceptance_criteria"], [{
+                "id": "AC1",
+                "description": f"Goal Verifier PASS for git_inspect {operation}",
+            }])
+        self.assertEqual([s["id"] for s in planner.get_ready_steps(plan)],
+                         ["git_status"])
+        with self.assertRaises(planner.PlanValidationError):
+            planner.start_step(plan, "git_show")
+
+    def test_two_operations_in_reverse_lexical_order(self):
+        plan = planner.build_local_git_plan("Inspect", ("show", "diff"))
+        self.assertEqual([s["id"] for s in plan["steps"]],
+                         ["git_show", "git_diff"])
+
+    def test_rejects_invalid_operations(self):
+        for operations in (None, "status", [], ["status"],
+                           ["status", "status"], ["status", "push"],
+                           ["status", "show HEAD~1"], ["status", {}],
+                           ["status", "show", "log", "diff", "status"]):
+            with self.subTest(operations=operations):
+                with self.assertRaises(planner.PlanValidationError):
+                    planner.build_local_git_plan("Inspect", operations)
+
+    def test_rejects_empty_goal(self):
+        with self.assertRaises(planner.PlanValidationError):
+            planner.build_local_git_plan(" ", ["status", "show"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

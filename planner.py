@@ -154,6 +154,30 @@ def validate_plan(goal: str, raw_steps: Any) -> Dict[str, Any]:
     }
 
 
+def build_local_git_plan(goal: str, operations: Any) -> Dict[str, Any]:
+    """Build an inert, sequential plan from explicitly authorized Git reads.
+
+    The caller must derive operations from the owner's request, not model output.
+    This function grants no tool permissions and performs no I/O.
+    """
+    allowed = ("status", "show", "log", "diff")
+    if (not isinstance(operations, (list, tuple))
+            or not 2 <= len(operations) <= len(allowed)
+            or any(not isinstance(op, str) or op not in allowed for op in operations)
+            or len(set(operations)) != len(operations)):
+        raise PlanValidationError("Invalid bounded local Git operations")
+    raw_steps = []
+    for index, operation in enumerate(operations, 1):
+        raw_steps.append({
+            "id": f"git_{operation}",
+            "title": f"Git {operation}",
+            "description": f"Read repository using git_inspect {operation}",
+            "depends_on": [f"git_{operations[index - 2]}"] if index > 1 else [],
+            "acceptance_criteria": [f"Goal Verifier PASS for git_inspect {operation}"],
+        })
+    return validate_plan(goal, raw_steps)
+
+
 def parse_plan_response(response_text: str, goal: str) -> Dict[str, Any]:
     """Извлекает JSON-план из ответа модели и строго валидирует его."""
     if not isinstance(response_text, str) or not response_text.strip():
