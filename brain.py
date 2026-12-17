@@ -93,7 +93,7 @@ import action_audit
 import git_readonly
 import skills_manager
 from command_menu import render_command_menu
-from intent_resolver import read_only_command, model_command, mode_command, cloud_model_id
+from intent_resolver import read_only_command, model_command, mode_command, cloud_model_id, inspection_command
 import tool_catalog as phase4_tool_catalog
 import tool_proposals as phase4_tool_proposals
 import tool_proposal_manager as phase4_proposal_manager
@@ -3883,6 +3883,9 @@ def main():
         _resolved_command = read_only_command(question)
         if _resolved_command is not None:
             command = _resolved_command
+        _inspection_command = inspection_command(question)
+        if _inspection_command is not None:
+            command = _inspection_command
 
         if command == "меню команд":
             print(render_command_menu())
@@ -4247,7 +4250,7 @@ def main():
             continue
 
         if command == "контекст" or command.startswith("контекст "):
-            _requested_domain = question[len("контекст"):].strip()
+            _requested_domain = (_inspection_command or question)[len("контекст"):].strip()
             if not _requested_domain:
                 print("\nТекущий контекст: "
                       + project_context.domain_label(_active_chat_domain)
@@ -4469,7 +4472,7 @@ def main():
             continue
 
         if command.startswith("задача "):
-            _task_id = question[len("задача "):].strip()
+            _task_id = (_inspection_command or question)[len("задача "):].strip()
             if not _task_id:
                 print("\nКоманды: задачи | задача создать <название> | задача <ID> | задача продолжить <ID> | задача прогресс <ID> <текст> | задача прервать <ID> | задача завершить <ID>")
             else:
