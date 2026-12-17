@@ -26,6 +26,12 @@ class Intent(str, Enum):
     MODE_LEARNING = "mode_learning"
     MODE_AUTONOMOUS = "mode_autonomous"
     CLOUD_LIST = "cloud_list"
+    MEMORY_SHOW = "memory_show"
+    MEMORY_ALL = "memory_all"
+    MEMORY_CANDIDATES = "memory_candidates"
+    CHAT_CONTEXT = "chat_context"
+    DASHBOARD = "dashboard"
+    MODEL_RATING = "model_rating"
     AMBIGUOUS = "ambiguous"
 
 
@@ -38,6 +44,12 @@ class Resolution:
 # Deliberately bounded grammar, not a semantic classifier.
 # Full matches prevent instructions embedded in quotations or longer requests.
 _RULES = (
+    (Intent.MEMORY_SHOW, r"покажи (?:мою |сохраненную )?память"),
+    (Intent.MEMORY_ALL, r"покажи все записи памяти"),
+    (Intent.MEMORY_CANDIDATES, r"покажи (?:очередь|кандидатов) памяти"),
+    (Intent.CHAT_CONTEXT, r"покажи (?:текущий )?контекст чата"),
+    (Intent.DASHBOARD, r"покажи (?:панель управления|панель brain|панель брейна)"),
+    (Intent.MODEL_RATING, r"покажи рейтинг моделей"),
     (Intent.LOCAL_QWEN25, r"(?:включи|выбери|запусти) локальную модель qwen\s*2\.5(?: 3b)?"),
     (Intent.MODE_STATUS, r"(?:какой сейчас режим работы|покажи текущий режим работы)"),
     (Intent.MODE_CONVERSATION, r"(?:включи|выбери) режим общения"),
@@ -93,6 +105,11 @@ _READ_ONLY_COMMANDS = {
     Intent.CHAT_LIST: "чаты",
     Intent.MEMORY_STATUS: "память статус",
     Intent.CLOUD_LIST: "модели",
+    Intent.MEMORY_SHOW: "память",
+    Intent.MEMORY_ALL: "память показать",
+    Intent.MEMORY_CANDIDATES: "память кандидаты",
+    Intent.DASHBOARD: "панель",
+    Intent.MODEL_RATING: "рейтинг",
 }
 
 
@@ -138,7 +155,22 @@ def cloud_model_id(text: str) -> str | None:
     if any(ord(c) < 32 or ord(c) == 127 for c in text):
         return None
     match = re.fullmatch(
-        r"(?:выбери|включи) облачную модель ([a-z0-9_-]+/[a-z0-9_.-]+(?::[a-z0-9_-]+)?)[.!?]?",
+        r"(?:выбери|включи) облачную модель (?:([a-z0-9_~-]+/[a-z0-9_.-]*[a-z0-9_-](?::[a-z0-9_-]+)?|gemini-[0-9]+(?:\.[0-9]+)*-[a-z0-9-]+))[.!?]?",
         text.strip(), re.IGNORECASE,
     )
     return match.group(1) if match and match.group(1).isascii() else None
+
+
+def inspection_command(text: str) -> str | None:
+    """Bounded read-only arguments; no arbitrary command generation."""
+    if resolve(text).intent == Intent.CHAT_CONTEXT:
+        return "контекст"
+    if not isinstance(text, str) or len(text) > 512:
+        return None
+    if any(ord(c) < 32 or ord(c) == 127 for c in text):
+        return None
+    match = re.fullmatch(r"покажи (?:подробности|состояние) задачи ([0-9a-f]{8})[.!?]?",
+                         text.strip(), re.IGNORECASE)
+    if match and match.group(1).isascii():
+        return "задача " + match.group(1).lower()
+    return None
