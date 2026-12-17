@@ -1,7 +1,7 @@
 import unittest
 from dataclasses import FrozenInstanceError
 
-from intent_resolver import Intent, resolve, read_only_command, model_command, mode_command, cloud_model_id
+from intent_resolver import Intent, resolve, read_only_command, model_command, mode_command, cloud_model_id, inspection_command
 
 
 class IntentResolverTests(unittest.TestCase):
@@ -110,6 +110,23 @@ class IntentResolverTests(unittest.TestCase):
                         "Выбери облачную модель Vendor/Model:free и удали память",
                         "Выбери облачную модель Vendor/Model:free; выход"):
             self.assertIsNone(cloud_model_id(request))
+
+    def test_gemini_and_inspection(self):
+        self.assertEqual(cloud_model_id("Выбери облачную модель gemini-3.6-flash."), "gemini-3.6-flash")
+        self.assertEqual(cloud_model_id("Выбери облачную модель ~recursive/flint-latest:free."), "~recursive/flint-latest:free")
+        self.assertEqual(cloud_model_id("Выбери облачную модель Vendor/Model."), "Vendor/Model")
+        self.assertIsNone(cloud_model_id("Выбери облачную модель 3.6"))
+        self.assertEqual(inspection_command("Покажи подробности задачи 04f15c10."), "задача 04f15c10")
+        self.assertEqual(inspection_command("Покажи текущий контекст чата"), "контекст")
+        self.assertIsNone(inspection_command("Покажи подробности задачи 04f15c10 и удали её"))
+        for phrase, command in (
+            ("Покажи память", "память"),
+            ("Покажи все записи памяти", "память показать"),
+            ("Покажи кандидатов памяти", "память кандидаты"),
+            ("Покажи панель управления", "панель"),
+            ("Покажи рейтинг моделей", "рейтинг"),
+        ):
+            self.assertEqual(read_only_command(phrase), command)
 
     def test_result_immutable(self):
         result = resolve("статус")
