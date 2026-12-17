@@ -148,7 +148,7 @@ def mode_command(text: str) -> str | None:
     return _MODE_COMMANDS.get(resolve(text).intent)
 
 
-def cloud_model_id(text: str) -> str | None:
+def cloud_model_id(text: str, aliases=()) -> str | None:
     """Accept an explicit full provider/model identifier, preserving its case."""
     if not isinstance(text, str) or len(text) > 512:
         return None
@@ -158,7 +158,12 @@ def cloud_model_id(text: str) -> str | None:
         r"(?:выбери|включи) облачную модель (?:([a-z0-9_~-]+/[a-z0-9_.-]*[a-z0-9_-](?::[a-z0-9_-]+)?|gemini-[0-9]+(?:\.[0-9]+)*-[a-z0-9-]+))[.!?]?",
         text.strip(), re.IGNORECASE,
     )
-    return match.group(1) if match and match.group(1).isascii() else None
+    if match and match.group(1).isascii():
+        return match.group(1)
+    alias = re.fullmatch(r"(?:выбери|включи) облачную модель ([a-z0-9_.-]+)[.!?]?", text.strip(), re.IGNORECASE | re.ASCII)
+    if alias:
+        return next((name for name in aliases if name.casefold() == alias.group(1).casefold()), None)
+    return None
 
 
 def inspection_command(text: str) -> str | None:
