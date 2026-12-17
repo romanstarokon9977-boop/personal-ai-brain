@@ -329,6 +329,25 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
             self.assertEqual(result["error"], "LOCAL_TOOL_PILOT_INVALID_ARGUMENTS")
             self.assertEqual(checks, [])
 
+    def test_show_pilot_binds_operation_and_rejects_substitution(self):
+        phrase = "Покажи последний коммит"
+        (ok, result), requests, checks, guards = self._pilot(
+            [self._pilot_call(arguments='{"operation":"show"}')], phrase=phrase,
+            tool_result={"ok": True, "result": "7c1e4a3 Latest commit", "operation": "show",
+                         "goal_verification": {"status": "PASS", "reasons": []}})
+        self.assertTrue(ok, result)
+        self.assertIn("git_inspect show", result["answer"])
+        self.assertEqual(requests[0][2], brain._git_pilot_schema("show"))
+        self.assertEqual(len(checks), 1)
+        self.assertEqual(len(guards), 1)
+        for operation in ("status", "log", "diff"):
+            (ok, result), _, checks, _ = self._pilot(
+                [self._pilot_call(arguments='{"operation":"' + operation + '"}')],
+                phrase=phrase)
+            self.assertFalse(ok)
+            self.assertEqual(result["error"], "LOCAL_TOOL_PILOT_INVALID_ARGUMENTS")
+            self.assertEqual(checks, [])
+
     def test_log_projection_matches_only_log_intent(self):
         route = {"layer": "LOCAL", "model": "qwen3"}
         messages = [{"role": "user", "content": "Покажи историю коммитов"}]
