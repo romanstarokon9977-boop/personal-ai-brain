@@ -18,6 +18,14 @@ class Intent(str, Enum):
     LOCAL_QWEN3 = "local_qwen3"
     LOCAL_STOP = "local_stop"
     MODEL_AUTO = "model_auto"
+    LOCAL_QWEN25 = "local_qwen25"
+    MODE_STATUS = "mode_status"
+    MODE_CONVERSATION = "mode_conversation"
+    MODE_RESEARCH = "mode_research"
+    MODE_PROGRAMMING = "mode_programming"
+    MODE_LEARNING = "mode_learning"
+    MODE_AUTONOMOUS = "mode_autonomous"
+    CLOUD_LIST = "cloud_list"
     AMBIGUOUS = "ambiguous"
 
 
@@ -30,6 +38,15 @@ class Resolution:
 # Deliberately bounded grammar, not a semantic classifier.
 # Full matches prevent instructions embedded in quotations or longer requests.
 _RULES = (
+    (Intent.LOCAL_QWEN25, r"(?:включи|выбери|запусти) локальную модель qwen\s*2\.5(?: 3b)?"),
+    (Intent.MODE_STATUS, r"(?:какой сейчас режим работы|покажи текущий режим работы)"),
+    (Intent.MODE_CONVERSATION, r"(?:включи|выбери) режим общения"),
+    (Intent.MODE_RESEARCH, r"(?:включи|выбери) режим исследования"),
+    (Intent.MODE_PROGRAMMING, r"(?:включи|выбери) режим программирования"),
+    (Intent.MODE_LEARNING, r"(?:включи|выбери) режим обучения"),
+    (Intent.MODE_AUTONOMOUS, r"(?:включи|выбери) режим автономного исполнения"),
+    (Intent.CLOUD_LIST, r"покажи (?:доступные |список )?(?:облачные|бесплатные) модели"),
+
     (Intent.MODEL_STATUS, r"(?:какая модель сейчас выбрана|покажи выбранную модель)"),
     (Intent.LOCAL_LIST, r"(?:покажи (?:доступные |список )?локальные модели|какие локальные модели доступны)"),
     (Intent.LOCAL_QWEN3, r"(?:включи|выбери|запусти) локальную модель qwen3"),
@@ -75,6 +92,7 @@ _READ_ONLY_COMMANDS = {
     Intent.TASK_LIST: "задачи",
     Intent.CHAT_LIST: "чаты",
     Intent.MEMORY_STATUS: "память статус",
+    Intent.CLOUD_LIST: "модели",
 }
 
 
@@ -88,6 +106,7 @@ _MODEL_COMMANDS = {
     Intent.MODEL_STATUS: "model",
     Intent.LOCAL_LIST: "local list",
     Intent.LOCAL_QWEN3: "local use qwen3",
+    Intent.LOCAL_QWEN25: "local use granite",
     Intent.LOCAL_STOP: "local stop",
     Intent.MODEL_AUTO: "model auto",
 }
@@ -96,3 +115,17 @@ _MODEL_COMMANDS = {
 def model_command(text: str) -> str | None:
     """Translate explicit user model intent, not model output or history."""
     return _MODEL_COMMANDS.get(resolve(text).intent)
+
+
+_MODE_COMMANDS = {
+    Intent.MODE_STATUS: "режим",
+    Intent.MODE_CONVERSATION: "режим общение",
+    Intent.MODE_RESEARCH: "режим исследование",
+    Intent.MODE_PROGRAMMING: "режим программирование",
+    Intent.MODE_LEARNING: "режим обучение",
+    Intent.MODE_AUTONOMOUS: "режим автономное исполнение",
+}
+
+
+def mode_command(text: str) -> str | None:
+    return _MODE_COMMANDS.get(resolve(text).intent)
