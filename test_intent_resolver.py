@@ -1,7 +1,7 @@
 import unittest
 from dataclasses import FrozenInstanceError
 
-from intent_resolver import Intent, resolve
+from intent_resolver import Intent, resolve, read_only_command
 
 
 class IntentResolverTests(unittest.TestCase):
@@ -42,6 +42,26 @@ class IntentResolverTests(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertIs(resolve(text).intent, Intent.CHAT)
+
+    def test_closed_dispatch_adapter(self):
+        cases = {
+            "Покажи состояние системы": "статус",
+            "Проверь целостность журнала": "журнал проверить",
+            "Какие команды доступны?": "меню команд",
+            "Покажи список задач": "задачи",
+            "Покажи список чатов": "чаты",
+            "Покажи состояние памяти": "память статус",
+        }
+        for request, command in cases.items():
+            with self.subTest(request=request):
+                self.assertEqual(read_only_command(request), command)
+                self.assertEqual(read_only_command(command), command)
+        for request in ("Не проверяй журнал", "Покажи задачи и удали их",
+                        "local use qwen3", "память очистить подтвердить",
+                        "облако разрешить личные данные один раз",
+                        "Проверь состояние репозитория", "Привет"):
+            with self.subTest(request=request):
+                self.assertIsNone(read_only_command(request))
 
     def test_result_immutable(self):
         result = resolve("статус")

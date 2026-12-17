@@ -55,3 +55,19 @@ def resolve(text: str) -> Resolution:
     if len(matches) > 1:
         return Resolution(Intent.AMBIGUOUS, text)
     return Resolution(matches[0] if matches else Intent.CHAT, text)
+
+
+# Closed adapter: no model-generated commands or arguments.
+_READ_ONLY_COMMANDS = {
+    Intent.SYSTEM_STATUS: "статус",
+    Intent.AUDIT_VERIFY: "журнал проверить",
+    Intent.HELP: "меню команд",
+    Intent.TASK_LIST: "задачи",
+    Intent.CHAT_LIST: "чаты",
+    Intent.MEMORY_STATUS: "память статус",
+}
+
+
+def read_only_command(text: str) -> str | None:
+    """Return an existing read-only CLI command, or leave input untouched."""
+    return _READ_ONLY_COMMANDS.get(resolve(text).intent)
