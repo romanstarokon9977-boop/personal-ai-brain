@@ -54,6 +54,7 @@ jobs:
       - name: Compile project modules and test modules
         run: |
           python -m py_compile \
+            intent_resolver.py test_intent_resolver.py \
             runtime_storage.py test_runtime_storage.py integrity_audit.py test_integrity_audit.py module_contract.py test_module_contract.py \
             privacy_policy.py test_privacy_policy.py test_cpa_privacy.py test_sensitive_cloud_consent.py \
             providers/__init__.py providers/base.py providers/registry.py test_provider_adapters.py test_provider_switching.py \
@@ -121,6 +122,7 @@ jobs:
             test_tool_bridge_autonomy \
             test_tool_bridge_failure_guard \
             test_execution_intent \
+            test_intent_resolver \
             test_input_collector \
             test_memory_protection \
             test_memory_consolidation \
