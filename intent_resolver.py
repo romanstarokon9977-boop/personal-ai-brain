@@ -160,8 +160,8 @@ def cloud_model_id(text: str, aliases=()) -> str | None:
     )
     if match and match.group(1).isascii():
         return match.group(1)
-    alias = re.fullmatch(r"(?:выбери|включи) облачную модель ([a-z0-9_.-]+)[.!?]?", text.strip(), re.IGNORECASE | re.ASCII)
-    if alias:
+    alias = re.fullmatch(r"(?:выбери|включи) (?:облачную модель|модель gemini) ([a-z0-9_.-]+)[.!?]?", text.strip(), re.IGNORECASE)
+    if alias and alias.group(1).isascii():
         return next((name for name in aliases if name.casefold() == alias.group(1).casefold()), None)
     return None
 

@@ -13,3 +13,7 @@ class CloudAliasTests(unittest.TestCase):
 
     def test_full_identifier_preserved(self):
         self.assertEqual(cloud_model_id("выбери облачную модель vendor/Model:free"), "vendor/Model:free")
+
+    def test_device_reported_phrases(self):
+        for phrase in ("включи модель gemini 3.6", "Выбери облачную модель 3.6", "ВКЛЮЧИ МОДЕЛЬ GEMINI 3.6"):
+            self.assertEqual(cloud_model_id(phrase, ("3.6",)), "3.6")
