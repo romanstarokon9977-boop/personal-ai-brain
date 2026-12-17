@@ -7384,104 +7384,111 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
 
         if not _record_cycle_stage("START", "SUCCESS"):
             return _pilot_stop("LOCAL_TOOL_PILOT_AUDIT_FAILED")
-        _pilot_start = _pilot_time.monotonic()
-        ok, first = controller_execute(route, working_messages, tools=tools_for_api)
-        _first_ms = round((_pilot_time.monotonic() - _pilot_start) * 1000)
-        if not _record_cycle_stage("MODEL_REQUEST", "SUCCESS" if ok else "FAILED",
-                                   error_code=None if ok else "LOCAL_TOOL_PILOT_MODEL_FAILED",
-                                   elapsed_ms=_first_ms):
-            return _pilot_stop("LOCAL_TOOL_PILOT_AUDIT_FAILED", first_ms=_first_ms)
-        if not ok or not isinstance(first, dict):
-            failed, result = _pilot_stop("LOCAL_TOOL_PILOT_MODEL_FAILED", first_ms=_first_ms)
-            if isinstance(first, dict):
-                code = first.get("provider_error_code") or first.get("error")
-                if isinstance(code, str) and code.isascii() and code.replace("_", "").isalnum() and len(code) <= 80:
-                    result["provider_error_code"] = code
-            return failed, result
-        native_calls = first.get("tool_calls")
-        if native_calls is None or native_calls == []:
-            return _pilot_stop("LOCAL_TOOL_PILOT_NO_CALL", first_ms=_first_ms)
-        if not isinstance(native_calls, list) or len(native_calls) != 1:
-            return _pilot_stop("LOCAL_TOOL_PILOT_CALL_COUNT_REJECTED", first_ms=_first_ms)
-        call = native_calls[0]
-        if (not isinstance(call, dict) or not isinstance(call.get("function"), dict)
-                or not isinstance(call.get("id"), str) or not call["id"].strip()
-                or call.get("type", "function") != "function"):
-            return _pilot_stop("LOCAL_TOOL_PILOT_INVALID_CALL", first_ms=_first_ms)
-        fn = call["function"]
-        if fn.get("name") not in allowed_tool_names:
-            return _pilot_stop("LOCAL_TOOL_PILOT_UNAUTHORIZED_TOOL", first_ms=_first_ms)
-        raw = fn.get("arguments")
-        if not isinstance(raw, str) or len(raw) > 1024:
-            return _pilot_stop("LOCAL_TOOL_PILOT_INVALID_ARGUMENTS", first_ms=_first_ms)
+        _terminal_written = False
         try:
-            params = json.loads(raw)
-        except (ValueError, TypeError):
-            return _pilot_stop("LOCAL_TOOL_PILOT_INVALID_ARGUMENTS", first_ms=_first_ms)
-        if not isinstance(params, dict) or set(params) != {"operation"} or params["operation"] != pilot_operation:
-            return _pilot_stop("LOCAL_TOOL_PILOT_INVALID_ARGUMENTS", first_ms=_first_ms)
-        if not _record_cycle_stage("CALL_VALIDATED", "SUCCESS"):
-            return _pilot_stop("LOCAL_TOOL_PILOT_AUDIT_FAILED", first_ms=_first_ms)
+            _pilot_start = _pilot_time.monotonic()
+            ok, first = controller_execute(route, working_messages, tools=tools_for_api)
+            _first_ms = round((_pilot_time.monotonic() - _pilot_start) * 1000)
+            if not _record_cycle_stage("MODEL_REQUEST", "SUCCESS" if ok else "FAILED",
+                                       error_code=None if ok else "LOCAL_TOOL_PILOT_MODEL_FAILED",
+                                       elapsed_ms=_first_ms):
+                return _pilot_stop("LOCAL_TOOL_PILOT_AUDIT_FAILED", first_ms=_first_ms)
+            if not ok or not isinstance(first, dict):
+                failed, result = _pilot_stop("LOCAL_TOOL_PILOT_MODEL_FAILED", first_ms=_first_ms)
+                if isinstance(first, dict):
+                    code = first.get("provider_error_code") or first.get("error")
+                    if isinstance(code, str) and code.isascii() and code.replace("_", "").isalnum() and len(code) <= 80:
+                        result["provider_error_code"] = code
+                return failed, result
+            native_calls = first.get("tool_calls")
+            if native_calls is None or native_calls == []:
+                return _pilot_stop("LOCAL_TOOL_PILOT_NO_CALL", first_ms=_first_ms)
+            if not isinstance(native_calls, list) or len(native_calls) != 1:
+                return _pilot_stop("LOCAL_TOOL_PILOT_CALL_COUNT_REJECTED", first_ms=_first_ms)
+            call = native_calls[0]
+            if (not isinstance(call, dict) or not isinstance(call.get("function"), dict)
+                    or not isinstance(call.get("id"), str) or not call["id"].strip()
+                    or call.get("type", "function") != "function"):
+                return _pilot_stop("LOCAL_TOOL_PILOT_INVALID_CALL", first_ms=_first_ms)
+            fn = call["function"]
+            if fn.get("name") not in allowed_tool_names:
+                return _pilot_stop("LOCAL_TOOL_PILOT_UNAUTHORIZED_TOOL", first_ms=_first_ms)
+            raw = fn.get("arguments")
+            if not isinstance(raw, str) or len(raw) > 1024:
+                return _pilot_stop("LOCAL_TOOL_PILOT_INVALID_ARGUMENTS", first_ms=_first_ms)
+            try:
+                params = json.loads(raw)
+            except (ValueError, TypeError):
+                return _pilot_stop("LOCAL_TOOL_PILOT_INVALID_ARGUMENTS", first_ms=_first_ms)
+            if not isinstance(params, dict) or set(params) != {"operation"} or params["operation"] != pilot_operation:
+                return _pilot_stop("LOCAL_TOOL_PILOT_INVALID_ARGUMENTS", first_ms=_first_ms)
+            if not _record_cycle_stage("CALL_VALIDATED", "SUCCESS"):
+                return _pilot_stop("LOCAL_TOOL_PILOT_AUDIT_FAILED", first_ms=_first_ms)
 
-        # Preserve Owner Authority, Tool Bridge, Goal Verifier and Action Audit.
-        content_text = _process_tool_call(call, 1, append_to_context=False)
-        if (not last_tool_result_data or not last_tool_result_data.get("audit_ok")
-                or not last_tool_result_data.get("audit_event_id")):
-            return _pilot_stop("LOCAL_TOOL_PILOT_AUDIT_FAILED", first_ms=_first_ms)
-        _cycle_tool_evidence = last_tool_result_data["audit_event_id"]
-        _cycle_stage_events.append(_cycle_tool_evidence)
-        verified = last_tool_result_data.get("goal_verification")
-        verified_ok = (
-            last_tool_result_data.get("ok") is True
-            and isinstance(verified, dict)
-            and verified.get("status") == "PASS"
-        )
-        if not _record_cycle_stage(
-            "VERIFICATION", "SUCCESS" if verified_ok else "FAILED",
-            decision=last_tool_result_data["audit_decision"],
-            permission=last_tool_result_data["audit_permission"],
-            reason=last_tool_result_data["audit_reason"],
-        ):
-            return _pilot_stop("LOCAL_TOOL_PILOT_AUDIT_FAILED", first_ms=_first_ms)
-        if not verified_ok:
-            return _pilot_stop("LOCAL_TOOL_PILOT_UNVERIFIED", first_ms=_first_ms)
+            # Preserve Owner Authority, Tool Bridge, Goal Verifier and Action Audit.
+            content_text = _process_tool_call(call, 1, append_to_context=False)
+            if (not last_tool_result_data or not last_tool_result_data.get("audit_ok")
+                    or not last_tool_result_data.get("audit_event_id")):
+                return _pilot_stop("LOCAL_TOOL_PILOT_AUDIT_FAILED", first_ms=_first_ms)
+            _cycle_tool_evidence = last_tool_result_data["audit_event_id"]
+            _cycle_stage_events.append(_cycle_tool_evidence)
+            verified = last_tool_result_data.get("goal_verification")
+            verified_ok = (
+                last_tool_result_data.get("ok") is True
+                and isinstance(verified, dict)
+                and verified.get("status") == "PASS"
+            )
+            if not _record_cycle_stage(
+                "VERIFICATION", "SUCCESS" if verified_ok else "FAILED",
+                decision=last_tool_result_data["audit_decision"],
+                permission=last_tool_result_data["audit_permission"],
+                reason=last_tool_result_data["audit_reason"],
+            ):
+                return _pilot_stop("LOCAL_TOOL_PILOT_AUDIT_FAILED", first_ms=_first_ms)
+            if not verified_ok:
+                return _pilot_stop("LOCAL_TOOL_PILOT_UNVERIFIED", first_ms=_first_ms)
 
-        # The verified read-only result is authoritative. Do not ask a
-        # model to paraphrase it or allow a second tool proposal.
-        result_text = str(content_text)
-        if len(result_text) > LOCAL_TOOL_RESULT_MAX_CHARS:
-            result_text = result_text[:LOCAL_TOOL_RESULT_MAX_CHARS] + "\n[результат сокращён]"
-        final = {
-            "answer": f"Проверенный результат git_inspect {pilot_operation}:\n" + result_text,
-            "model": first.get("model", route.get("model")),
-            "provider": first.get("provider", "local"),
-            "time": first.get("time"),
-            "tool_calls": None,
-            "provider_error_code": None,
-            "retryable": False,
-        }
-        _final_ms = 0  # No second model request.
-        if not _record_cycle_stage("FINAL_RESPONSE", "SUCCESS"):
-            return _pilot_stop("LOCAL_TOOL_PILOT_AUDIT_FAILED", first_ms=_first_ms, final_ms=_final_ms)
-        if not _record_cycle_stage("END", "SUCCESS",
-                                   elapsed_ms=round((_pilot_time.monotonic() - _cycle_started) * 1000)):
-            return _pilot_stop("LOCAL_TOOL_PILOT_AUDIT_FAILED", first_ms=_first_ms, final_ms=_final_ms)
+            # The verified read-only result is authoritative. Do not ask a
+            # model to paraphrase it or allow a second tool proposal.
+            result_text = str(content_text)
+            if len(result_text) > LOCAL_TOOL_RESULT_MAX_CHARS:
+                result_text = result_text[:LOCAL_TOOL_RESULT_MAX_CHARS] + "\n[результат сокращён]"
+            final = {
+                "answer": f"Проверенный результат git_inspect {pilot_operation}:\n" + result_text,
+                "model": first.get("model", route.get("model")),
+                "provider": first.get("provider", "local"),
+                "time": first.get("time"),
+                "tool_calls": None,
+                "provider_error_code": None,
+                "retryable": False,
+            }
+            _final_ms = 0  # No second model request.
+            if not _record_cycle_stage("FINAL_RESPONSE", "SUCCESS"):
+                return _pilot_stop("LOCAL_TOOL_PILOT_AUDIT_FAILED", first_ms=_first_ms, final_ms=_final_ms)
+            if not _record_cycle_stage("END", "SUCCESS",
+                                       elapsed_ms=round((_pilot_time.monotonic() - _cycle_started) * 1000)):
+                return _pilot_stop("LOCAL_TOOL_PILOT_AUDIT_FAILED", first_ms=_first_ms, final_ms=_final_ms)
 
-        final = dict(final)
-        final["local_pilot_evidence"] = {
-            "cycle_id": pilot_cycle_id,
-            "event_ids": list(_cycle_stage_events),
-            "audit_event_id": _cycle_tool_evidence,
-            "goal_status": "PASS",
-            "first_request_ms": _first_ms,
-            "tool_elapsed_ms": last_tool_result_data["tool_elapsed_ms"],
-            "final_request_ms": _final_ms,
-            "model_request_count": 1,
-            "token_metrics": first.get("token_metrics", {}),
-            "response_mode": "verified_tool_result",
-            "terminal": "SUCCESS",
-        }
-        return True, _guard_final_answer(final)
+            _terminal_written = True
+            final = dict(final)
+            final["local_pilot_evidence"] = {
+                "cycle_id": pilot_cycle_id,
+                "event_ids": list(_cycle_stage_events),
+                "audit_event_id": _cycle_tool_evidence,
+                "goal_status": "PASS",
+                "first_request_ms": _first_ms,
+                "tool_elapsed_ms": last_tool_result_data["tool_elapsed_ms"],
+                "final_request_ms": _final_ms,
+                "model_request_count": 1,
+                "token_metrics": first.get("token_metrics", {}),
+                "response_mode": "verified_tool_result",
+                "terminal": "SUCCESS",
+            }
+            return True, _guard_final_answer(final)
+        except KeyboardInterrupt:
+            if not _terminal_written:
+                return _pilot_stop("LOCAL_GIT_PLAN_INTERRUPTED")
+            raise
 
     for iteration in range(1, TOOL_BRIDGE_MAX_ITERATIONS + 1):
         logging.info(f"[TOOL_BRIDGE] iter {iteration}/{TOOL_BRIDGE_MAX_ITERATIONS} → calling model ({route.get('model', '?')})")
@@ -7711,6 +7718,20 @@ def _local_git_multistep_operations(route, messages):
 
 
 def _run_local_git_multistep(route, messages):
+    # Scope SIGINT to the active plan; preserve normal CLI shutdown elsewhere.
+    import signal
+    import threading
+    if threading.current_thread() is not threading.main_thread():
+        return _run_local_git_multistep_impl(route, messages)
+    previous = signal.getsignal(signal.SIGINT)
+    try:
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+        return _run_local_git_multistep_impl(route, messages)
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
+def _run_local_git_multistep_impl(route, messages):
     operations = _local_git_multistep_operations(route, messages)
     if operations is None:
         return False, {"error": "LOCAL_GIT_PLAN_NOT_AUTHORIZED"}
