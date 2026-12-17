@@ -318,5 +318,8 @@ def format_plan(plan: Dict[str, Any]) -> str:
             f"   - {criterion['id']}: {criterion['description']}"
             for criterion in step["acceptance_criteria"]
         )
-    lines.append("Шаги не выполнялись: это план, а не команда на исполнение.")
+    if all(step["status"] == "pending" for step in plan["steps"]):
+        lines.append("Шаги не выполнялись: это план, а не команда на исполнение.")
+    else:
+        lines.append("Отображено сохранённое состояние плана; просмотр не запускает исполнение.")
     return "\n".join(lines)

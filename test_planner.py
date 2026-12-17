@@ -23,6 +23,18 @@ class PlannerValidationTests(unittest.TestCase):
             },
         ]
 
+    def test_format_saved_plan_does_not_claim_unexecuted(self):
+        plan = planner.validate_plan("Цель", self.raw_steps)
+        self.assertIn("Шаги не выполнялись", planner.format_plan(plan))
+        for status in ("in_progress", "completed"):
+            plan["steps"][0]["status"] = status
+            self.assertNotIn("Шаги не выполнялись", planner.format_plan(plan))
+        for step in plan["steps"]:
+            step["status"] = "completed"
+        plan["status"] = "completed"
+        self.assertIn("Статус: completed", planner.format_plan(plan))
+        self.assertNotIn("Шаги не выполнялись", planner.format_plan(plan))
+
     def test_topological_order_respects_dependencies(self):
         plan = planner.validate_plan("Создать результат", self.raw_steps)
         self.assertEqual(

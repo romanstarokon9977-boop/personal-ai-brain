@@ -16,6 +16,9 @@ class MobileDashboardTests(unittest.TestCase):
             "brain": "RUNNING",
             "model": "sk-or-v1-123456789012345678901234",
             "provider": "local",
+            "selected_model": "gemini-3.6-flash",
+            "selection_mode": "MANUAL",
+            "selected_layer": "GEMINI",
             "requests": 4,
             "successes": 3,
             "failures": 1,
@@ -77,6 +80,9 @@ class MobileDashboardTests(unittest.TestCase):
             self.assertEqual(payload["memory_total"], 7)
             self.assertEqual(payload["memory_categories"], {"facts": 7})
             self.assertEqual(payload["model"], "скрыта")
+            self.assertEqual(payload["selected_model"], "gemini-3.6-flash")
+            self.assertEqual(payload["selection_mode"], "MANUAL")
+            self.assertEqual(payload["selected_layer"], "GEMINI")
             self.assertEqual(payload["local_processes"], ["qwen3"])
             self.assertNotIn("private_memory_text", payload)
             self.assertNotIn("api_key", payload)

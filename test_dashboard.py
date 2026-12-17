@@ -4,6 +4,22 @@ from dashboard import build_dashboard_snapshot, render_dashboard
 
 
 class DashboardTests(unittest.TestCase):
+    def test_manual_selection_is_distinct_from_last_request(self):
+        snapshot = build_dashboard_snapshot(
+            router_state={"controller_mode": "MANUAL", "model_lock": "gemini-3.6-flash",
+                          "model_lock_layer": "GEMINI", "active_model": "provider/old-model",
+                          "active_provider": "API"},
+            memory_status={}, tasks=[], tools=[], enabled_tool_names=set(),
+            local_processes=[], mcp_alive=False,
+        )
+        self.assertEqual(snapshot["selected_model"], "gemini-3.6-flash")
+        self.assertEqual(snapshot["selection_mode"], "MANUAL")
+        self.assertEqual(snapshot["selected_layer"], "GEMINI")
+        self.assertEqual(snapshot["model"], "old-model")
+        self.assertIn("Выбранная модель: gemini-3.6-flash", render_dashboard(snapshot))
+        snapshot["selected_model"] = "sk-or-v1-123456789012345678901234"
+        self.assertNotIn("sk-or-v1-", render_dashboard(snapshot))
+
     def test_snapshot_counts_tasks_tools_memory_and_processes(self):
         snapshot = build_dashboard_snapshot(
             router_state={
@@ -41,7 +57,7 @@ class DashboardTests(unittest.TestCase):
             local_processes=[], mcp_alive=False, candidate_count=0,
         )
         rendered = render_dashboard(snapshot)
-        for label in ("Система:", "Модель:", "Память:", "Задачи:", "Инструменты:", "MCP filesystem:"):
+        for label in ("Система:", "Выбранная модель:", "Последняя модель:", "Память:", "Задачи:", "Инструменты:", "MCP filesystem:"):
             self.assertIn(label, rendered)
         self.assertNotIn("None", rendered)
 
