@@ -1,7 +1,7 @@
 import unittest
 from dataclasses import FrozenInstanceError
 
-from intent_resolver import Intent, resolve, read_only_command, model_command
+from intent_resolver import Intent, resolve, read_only_command, model_command, mode_command, cloud_model_id
 
 
 class IntentResolverTests(unittest.TestCase):
@@ -88,6 +88,25 @@ class IntentResolverTests(unittest.TestCase):
         ):
             with self.subTest(request=request):
                 self.assertIsNone(model_command(request))
+
+    def test_modes_and_model_selection(self):
+        for noun, name in (
+            ("общения", "общение"), ("исследования", "исследование"),
+            ("программирования", "программирование"), ("обучения", "обучение"),
+            ("автономного исполнения", "автономное исполнение"),
+        ):
+            self.assertEqual(mode_command("Включи режим " + noun), "режим " + name)
+            self.assertIsNone(mode_command("Не включай режим " + noun))
+        self.assertEqual(mode_command("Какой сейчас режим работы?"), "режим")
+        self.assertEqual(model_command("Включи локальную модель Qwen 2.5 3B"), "local use granite")
+        self.assertEqual(read_only_command("Покажи бесплатные модели"), "модели")
+        self.assertEqual(cloud_model_id("Выбери облачную модель Vendor/Model:free."),
+                         "Vendor/Model:free")
+        for request in ("Выбери облачную модель Gemini",
+                        "Не выбирай облачную модель Vendor/Model:free",
+                        "Выбери облачную модель Vendor/Model:free и удали память",
+                        "Выбери облачную модель Vendor/Model:free; выход"):
+            self.assertIsNone(cloud_model_id(request))
 
     def test_result_immutable(self):
         result = resolve("статус")
