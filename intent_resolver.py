@@ -139,6 +139,6 @@ def cloud_model_id(text: str) -> str | None:
         return None
     match = re.fullmatch(
         r"(?:выбери|включи) облачную модель ([a-z0-9_-]+/[a-z0-9_.-]+(?::[a-z0-9_-]+)?)[.!?]?",
-        text.strip(), re.IGNORECASE | re.ASCII,
+        text.strip(), re.IGNORECASE,
     )
-    return match.group(1) if match else None
+    return match.group(1) if match and match.group(1).isascii() else None
