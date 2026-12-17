@@ -469,5 +469,62 @@ class LocalToolCallingBoundaryTests(unittest.TestCase):
         self.assertEqual(execute.call_args.kwargs["tools"], None)
 
 
+class LocalGitMultistepTests(unittest.TestCase):
+    def test_dialog_executes_three_verified_steps_and_persists(self):
+        route = {"layer": "LOCAL", "model": "qwen3"}
+        messages = [{"role": "user", "content":
+                     "Проверь состояние репозитория, покажи последний коммит и историю изменений."}]
+        operations = []
+        checkpoints = []
+
+        def run(route_arg, scoped, **kwargs):
+            self.assertEqual(route_arg, route)
+            self.assertEqual(kwargs, {"allowed_tool_names": {"git_inspect"},
+                                      "enable_local_tool_pilot": True})
+            op = brain._local_git_dialog_operation(route_arg, scoped)
+            operations.append(op)
+            cycle = str(len(operations))
+            return True, {"answer": f"Проверенный результат git_inspect {op}:\nresult",
+                          "local_pilot_evidence": {
+                              "terminal": "SUCCESS", "goal_status": "PASS",
+                              "cycle_id": cycle, "audit_event_id": "3",
+                              "event_ids": [str(i) for i in range(7)],
+                          }}
+
+        def persist(task_id, **kwargs):
+            checkpoints.append(kwargs["checkpoint"]["phase"])
+
+        with (
+            patch.object(brain, "ACTIVE_MODE", "conversation"),
+            patch.object(brain, "run_with_tools", side_effect=run),
+            patch.object(brain.task_manager, "create_task", return_value={"id": "test"}),
+            patch.object(brain.task_manager, "start_task"),
+            patch.object(brain.task_manager, "update_progress", side_effect=persist),
+            patch.object(brain.task_manager, "complete_task") as complete,
+            patch.object(brain, "controller_route", side_effect=AssertionError("fallback")),
+        ):
+            ok, result = brain.execute_with_fallback("chat", route, messages)
+        self.assertTrue(ok)
+        self.assertEqual(operations, ["status", "show", "log"])
+        self.assertEqual(checkpoints, ["step_started", "step_verified"] * 3
+                         + ["execution_completed"])
+        complete.assert_called_once_with("test")
+        self.assertIn("Подтверждено шагов: 3", result["answer"])
+
+    def test_activation_is_exact_and_local(self):
+        phrase = "Проверь состояние репозитория, покажи последний коммит и историю изменений."
+        messages = [{"role": "user", "content": phrase}]
+        route = {"layer": "LOCAL", "model": "qwen3"}
+        with patch.object(brain, "ACTIVE_MODE", "conversation"):
+            self.assertEqual(brain._local_git_multistep_operations(route, messages),
+                             ("status", "show", "log"))
+            self.assertIsNone(brain._local_git_multistep_operations(
+                {"layer": "API", "model": "qwen3"}, messages))
+            self.assertIsNone(brain._local_git_multistep_operations(
+                route, [{"role": "user", "content": phrase + " Удали файлы"}]))
+        with patch.object(brain, "ACTIVE_MODE", "learning"):
+            self.assertIsNone(brain._local_git_multistep_operations(route, messages))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
