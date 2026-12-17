@@ -58,6 +58,26 @@ class ActionAuditTests(unittest.TestCase):
         self.assertEqual(second["schema"], 1)
         self.assertEqual(verify_action_audit(path=self.path)["verified"], True)
 
+    def test_interruption_code_is_preserved_in_terminal_audit(self):
+        cycle_id = "0123456789abcdef0123456789abcdef"
+        for stage, outcome, error in (
+            ("START", "SUCCESS", None),
+            ("END", "FAILED", "LOCAL_GIT_PLAN_INTERRUPTED"),
+        ):
+            self.assertTrue(record_tool_event(
+                "git_inspect", "NOT_EVALUATED", "not_recorded",
+                "NOT_EVALUATED", outcome, error_code=error,
+                path=self.path, cycle_id=cycle_id, stage=stage,
+            )["ok"])
+        with open(self.path, encoding="utf-8") as handle:
+            first, terminal = [json.loads(line) for line in handle]
+        self.assertEqual(first["stage"], "START")
+        self.assertEqual(terminal["stage"], "END")
+        self.assertEqual(terminal["outcome"], "FAILED")
+        self.assertEqual(terminal["error_code"], "LOCAL_GIT_PLAN_INTERRUPTED")
+        self.assertEqual(terminal["cycle_id"], first["cycle_id"])
+        self.assertTrue(verify_action_audit(path=self.path)["verified"])
+
     def test_cycle_metadata_rejects_malformed_identifiers_before_writing(self):
         for cycle_id, stage in (
             ("user prompt secret", "END"),
