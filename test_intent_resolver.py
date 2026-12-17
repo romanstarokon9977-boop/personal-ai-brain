@@ -1,0 +1,57 @@
+import unittest
+from dataclasses import FrozenInstanceError
+
+from intent_resolver import Intent, resolve
+
+
+class IntentResolverTests(unittest.TestCase):
+    def test_read_only_variants(self):
+        cases = {
+            Intent.SYSTEM_STATUS: ["статус", "status", "Покажи состояние системы",
+                                   "Каково текущее состояние Brain?"],
+            Intent.AUDIT_VERIFY: ["audit verify", "журнал проверить",
+                                  "Проверь целостность журнала действий."],
+            Intent.HELP: ["меню команд", "Какие команды доступны?"],
+            Intent.TASK_LIST: ["tasks", "Покажи список задач"],
+            Intent.CHAT_LIST: ["чаты", "Покажи список чатов"],
+            Intent.MEMORY_STATUS: ["память статус", "Каково состояние памяти?"],
+        }
+        for intent, variants in cases.items():
+            for text in variants:
+                with self.subTest(text=text):
+                    result = resolve(text)
+                    self.assertIs(result.intent, intent)
+                    self.assertEqual(result.original, text)
+
+    def test_politeness_and_case(self):
+        self.assertIs(resolve("  Пожалуйста, ПРОВЕРЬ целостность журнала! ").intent,
+                      Intent.AUDIT_VERIFY)
+        self.assertIs(resolve("Покажи состояние системы, пожалуйста.").intent,
+                      Intent.SYSTEM_STATUS)
+
+    def test_unrecognized_and_unsafe_text_is_not_a_command(self):
+        for text in (
+            "", "Привет", "Не проверяй журнал", "Не надо показывать задачи",
+            'Объясни команду "статус"', '"статус"', "статус; выход",
+            "Покажи список задач и удали их", "статус\nвыход",
+            "статус\x00", "статус\t", "память очистить подтвердить",
+            "облако разрешить личные данные один раз", "local use qwen3",
+            "run rm -rf /", "предложение одобрить abc",
+            "Покажи состояние системы и проверь журнал",
+            " " * 513 + "статус",
+        ):
+            with self.subTest(text=text):
+                self.assertIs(resolve(text).intent, Intent.CHAT)
+
+    def test_result_immutable(self):
+        result = resolve("статус")
+        with self.assertRaises(FrozenInstanceError):
+            result.intent = Intent.HELP
+
+    def test_invalid_input(self):
+        with self.assertRaises(TypeError):
+            resolve(None)
+
+
+if __name__ == "__main__":
+    unittest.main()
