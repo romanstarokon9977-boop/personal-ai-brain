@@ -93,7 +93,7 @@ import action_audit
 import git_readonly
 import skills_manager
 from command_menu import render_command_menu
-from intent_resolver import read_only_command, model_command, mode_command, cloud_model_id, inspection_command, chat_task_command, memory_command, memory_edit_request, categorized_memory_request
+from intent_resolver import read_only_command, model_command, mode_command, cloud_model_id, inspection_command, chat_task_command, memory_command, memory_edit_request, categorized_memory_request, moral_principles_read_request
 import tool_catalog as phase4_tool_catalog
 import tool_proposals as phase4_tool_proposals
 import tool_proposal_manager as phase4_proposal_manager
@@ -3924,6 +3924,16 @@ def main():
 
         # Direct terminal input only; preserve original question and all
         # existing handlers, permissions and routing for unmatched input.
+        if moral_principles_read_request(question):
+            _owner_moral = moral_core.owner_moral_context(_load_raw())
+            if _owner_moral is None:
+                print("⚠ Не удалось прочитать моральную память.")
+            elif not _owner_moral:
+                print("Действующих моральных принципов владельца нет.")
+            else:
+                print(_owner_moral)
+                print("Источник: постоянная память. Это проверка чтения, не доказательство соблюдения моделью.")
+            continue
         _categorized_memory = categorized_memory_request(question)
         if _categorized_memory is not None:
             handle_remember_command(question, *_categorized_memory)
@@ -5506,6 +5516,7 @@ def ask_local_model(service, messages, tools=None):
             break
         except requests.Timeout:
             last_error = "LOCAL_TIMEOUT"
+            break  # Do not resend an identical slow prompt.
         except requests.RequestException as error:
             last_error = str(error)
 
@@ -5997,6 +6008,8 @@ def controller_execute(route, messages, tools=None):
     # Owner memory is refreshed at dispatch, never projected onto remote routes.
     _moral_snapshot = _load_raw() if layer == "LOCAL" else None
     messages = moral_core.attach_owner_moral_context(messages, layer, _moral_snapshot)
+    if layer == "LOCAL" and not _is_status_pilot_schema(tools):
+        messages = moral_core.compact_builtin_moral_context(messages)
     messages = [
         item for item in messages
         if not (isinstance(item, dict) and item.get("name") == "operating_mode")
@@ -6124,6 +6137,21 @@ def controller_execute(route, messages, tools=None):
             local_messages = context_manager.compact_local_pilot_context(local_messages)
 
 
+
+        # Do not silently truncate owner rules to force an inference.
+        # The specialized read-only pilot already has its own bounded projection.
+        if not _is_status_pilot_schema(tools):
+            local_messages, _fit = context_manager.fit_local_dispatch_budget(
+                local_messages, tools=tools
+            )
+            if not _fit["fits"]:
+                print(f"⚠ LOCAL: защищённый контекст {_fit['size']} > {_fit['safe_budget']} символов. Запрос не отправлен.")
+                return False, {
+                    "error": "LOCAL_CONTEXT_BUDGET_EXCEEDED",
+                    "model": model_id,
+                    "context_chars": _fit["size"],
+                    "safe_budget": _fit["safe_budget"],
+                }
 
         ok, result = PROVIDER_REGISTRY.execute(
             "LOCAL", model_id, local_messages, tools=tools, service=service
@@ -8014,6 +8042,12 @@ def _execute_with_fallback_impl(task, initial_route, messages, max_attempts=3):
             # Never retry a privacy rejection against another external provider.
             return False, result
         _err_type = classify_error(error)
+        if initial_layer == "LOCAL" and (
+            _err_type == "TIMEOUT"
+            or result.get("error") == "LOCAL_CONTEXT_BUDGET_EXCEEDED"
+        ):
+            print("\n⚠ Локальный запрос не завершён. Повтор не выполняется; выбор модели сохранён.")
+            return False, result
 
         failed_model = result.get("model") or curr_model
         _f_stats = get_model_stats(failed_model)

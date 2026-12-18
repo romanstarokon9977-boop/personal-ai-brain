@@ -60,7 +60,7 @@ class RouterRetryTests(unittest.TestCase):
         self.assertEqual(result["error"], "TIMEOUT")
         self.assertEqual(post.call_count, 2)
 
-    def test_local_timeout_then_success_retries_once(self):
+    def test_local_timeout_does_not_repeat_identical_request(self):
         service = {
             "url": "http://127.0.0.1:9999",
             "model": "synthetic-local-model",
@@ -77,10 +77,32 @@ class RouterRetryTests(unittest.TestCase):
                 service, [{"role": "user", "content": "synthetic"}]
             )
 
-        self.assertTrue(ok)
-        self.assertEqual(result["answer"], "local recovered")
-        self.assertEqual(post.call_count, 2)
+        self.assertFalse(ok)
+        self.assertEqual(result["error"], "LOCAL_TIMEOUT")
+        self.assertEqual(result["http_attempts"], 1)
+        post.assert_called_once()
         self.assertEqual(post.call_args.kwargs["timeout"], brain.LOCAL_MODEL_RESPONSE_TIMEOUT)
+
+    def test_local_timeout_and_budget_overflow_preserve_manual_lock(self):
+        route = {"model": "qwen3", "layer": "LOCAL"}
+        messages = [{"role": "user", "content": "synthetic"}]
+        for error in ("LOCAL_TIMEOUT", "LOCAL_CONTEXT_BUDGET_EXCEEDED"):
+            with self.subTest(error=error), patch.dict(brain.state, {
+                "model_lock": "qwen3", "model_lock_type": "MANUAL",
+                "model_lock_layer": "LOCAL",
+            }), patch.object(brain, "run_with_tools", return_value=(False, {
+                "error": error, "model": "qwen3",
+            })) as run, patch.object(brain, "controller_route") as router, \
+                    patch.object(brain, "_local_git_multistep_operations", return_value=[]), \
+                    patch.object(brain, "_is_local_status_dialog", return_value=False):
+                ok, result = brain._execute_with_fallback_impl("general", route, messages)
+                self.assertFalse(ok)
+                self.assertEqual(result["error"], error)
+                self.assertEqual(brain.state["model_lock"], "qwen3")
+                self.assertEqual(brain.state["model_lock_type"], "MANUAL")
+                self.assertEqual(brain.state["model_lock_layer"], "LOCAL")
+                run.assert_called_once()
+                router.assert_not_called()
 
     def test_first_attempt_success_does_not_issue_extra_request(self):
         model = "test/retry-no-extra-call"

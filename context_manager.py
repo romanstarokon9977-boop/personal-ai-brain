@@ -975,6 +975,7 @@ def prepare_context(
             and len(content) > profile.tool_result_max
             and i not in last_tool_set
             and not is_memory_context
+            and not (layer == "LOCAL" and m.get("role") == "system")
         ):
             # Не ломаем JSON повторным head+tail — сохраняем как есть
             stripped_c = content.strip()
@@ -1503,3 +1504,31 @@ def compact_local_pilot_context(messages: list[dict]) -> list[dict]:
         else m
         for m in messages
     ]
+
+
+def fit_local_dispatch_budget(messages, *, budget_chars=0, tools=None):
+    """Drop only optional dialogue/recall; never truncate protected instructions.
+
+    Return the remaining messages and explicit fit status. This is a character
+    budget, not a guarantee of token count or inference latency. Preserve
+    tool exchanges as a unit by declining optional trimming when tools exist.
+    """
+    profile = PROFILES["LOCAL"]
+    safe_budget = int((budget_chars or profile.budget_chars) * (1 - profile.reserve_pct))
+    projected = list(messages)
+    if _total_size(projected) > safe_budget and not tools and not any(
+        m.get("tool_calls") or m.get("role") == "tool"
+        or "[РЕЗУЛЬТАТ ИНСТРУМЕНТА]" in str(m.get("content") or "")
+        for m in projected
+    ):
+        latest_user = max((i for i, m in enumerate(projected) if m.get("role") == "user"), default=-1)
+        if latest_user == len(projected) - 1 and latest_user >= 0:
+            projected = [
+                m for i, m in enumerate(projected)
+                if i == latest_user or (
+                    m.get("role") == "system"
+                    and m.get("name") not in {"chat_recall", "history_summary"}
+                )
+            ]
+    size = _total_size(projected)
+    return projected, {"fits": size <= safe_budget, "size": size, "safe_budget": safe_budget}

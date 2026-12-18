@@ -256,3 +256,13 @@ def categorized_memory_request(text):
         if match and match.group(1).strip():
             return category, match.group(1).strip()
     return None
+
+
+def moral_principles_read_request(text):
+    """Bounded read-only terminal command, never a model-generated action."""
+    if not isinstance(text, str) or len(text) > 512 or any(ord(c) < 32 or ord(c) == 127 for c in text):
+        return False
+    return re.fullmatch(
+        r"(?:покажи (?:свои |действующие )?моральные принципы(?: владельца)?|какие моральные принципы владельца ты обязан учитывать при принятии решений)[.!?]?",
+        text.strip(), re.IGNORECASE,
+    ) is not None
