@@ -204,3 +204,21 @@ def chat_task_command(text: str) -> str | None:
         if match:
             return prefix + (match.group(1).strip() if match.lastindex else "")
     return None
+
+
+def memory_command(text: str) -> str | None:
+    """Translate bounded direct memory requests; never authorize deletion."""
+    if not isinstance(text, str) or len(text) > 512:
+        return None
+    if any(ord(c) < 32 or ord(c) == 127 for c in text):
+        return None
+    rules = (
+        (r"найди в памяти[: ]+(.+)", "память найти "),
+        (r"покажи (?:карточку|происхождение) записи памяти (?:id )?([0-9a-f]{8,36})[.!?]?", "память карточка "),
+        (r"подтверди кандидата памяти (?:id )?([0-9a-f]{8,36})[.!?]?", "память подтвердить "),
+    )
+    for pattern, prefix in rules:
+        match = re.fullmatch(pattern, text.strip(), re.IGNORECASE)
+        if match:
+            return prefix + match.group(1).strip()
+    return None
