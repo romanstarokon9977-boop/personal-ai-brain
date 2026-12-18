@@ -93,7 +93,7 @@ import action_audit
 import git_readonly
 import skills_manager
 from command_menu import render_command_menu
-from intent_resolver import read_only_command, model_command, mode_command, cloud_model_id, inspection_command, chat_task_command, memory_command
+from intent_resolver import read_only_command, model_command, mode_command, cloud_model_id, inspection_command, chat_task_command, memory_command, memory_edit_request
 import tool_catalog as phase4_tool_catalog
 import tool_proposals as phase4_tool_proposals
 import tool_proposal_manager as phase4_proposal_manager
@@ -2258,6 +2258,46 @@ def handle_show_all_memory_command():
     print(show_all_memory())
 
 
+def handle_owner_memory_edit(entry_id, new_text):
+    """Direct terminal owner edit, with confirmation and canonical read-back."""
+    result = inspect_memory_entry(entry_id)
+    if not result.get("ok"):
+        print("⚠ Запись не определена однозначно. Изменение отменено.")
+        return
+    entry = result["result"]
+    full_id = entry["id"]
+    old_text = entry["text"]
+    if old_text == new_text:
+        print("Запись уже содержит указанный текст.")
+        return
+    print(f"Категория: {entry.get('category')} | ID: {full_id}")
+    print(f"Было: {old_text}\nБудет: {new_text}")
+    try:
+        if input("Подтвердить изменение? (да/нет): ").strip().lower() != "да":
+            print("Отменено.")
+            return
+    except (EOFError, KeyboardInterrupt):
+        print("Отменено.")
+        return
+    outcome = update_memory_entry(
+        full_id, {"text": new_text, "source": "user_explicit"},
+        expected_text=old_text,
+    )
+    if not isinstance(outcome, str) or not outcome.startswith("Обновлена запись"):
+        print("⚠ Изменение не подтверждено.")
+        return
+    check = inspect_memory_entry(full_id)
+    if check.get("ok"):
+        saved = check["result"]
+        if (saved.get("text") == new_text
+                and saved.get("category") == entry.get("category")
+                and saved.get("id") == full_id
+                and saved.get("change_history_total", 0) > entry.get("change_history_total", 0)):
+            print(f"🧠 Запись изменена: id={full_id[:8]} · read-back OK")
+            return
+    print("⚠ Изменение записано, но read-back не подтверждён.")
+
+
 def handle_memory_entry_inspection_command(entry_id):
     """Display one local memory record with provenance and change metadata."""
     result = inspect_memory_entry(entry_id)
@@ -3880,6 +3920,10 @@ def main():
 
         # Direct terminal input only; preserve original question and all
         # existing handlers, permissions and routing for unmatched input.
+        _memory_edit = memory_edit_request(question)
+        if _memory_edit is not None:
+            handle_owner_memory_edit(*_memory_edit)
+            continue
         _memory_command = memory_command(question)
         if _memory_command is not None:
             question = _memory_command
