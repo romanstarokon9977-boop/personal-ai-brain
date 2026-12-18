@@ -717,7 +717,11 @@ def get_relevant_memory(query, max_results=3):
             category in {"arch_rules", "dev_rules"} and len(text) <= max_rule_chars
         ):
             continue
-        score = _score_entry(e, query_words, query)
+        # Importance is a tie-breaker, not evidence of relevance.
+        # Moral rules have a dedicated, complete dispatch projection.
+        if category == "moral_rules":
+            continue
+        score = _score_entry(e, query_words, query) - e.get("importance", 5) / 5.0
         if score > 0:
             scored.append((score, e))
 
@@ -754,9 +758,9 @@ def get_relevant_memory(query, max_results=3):
             continue
         text = e.get("text", "")
         category = e.get("category", "facts")
-        if len(text) > 300 and not (
-            category in {"arch_rules", "dev_rules"} and len(text) <= max_rule_chars
-        ):
+        # Do not inject unrelated long rules merely because they are recent.
+        # Relevant rules above are still returned verbatim; no storage changes.
+        if category in {"arch_rules", "dev_rules", "moral_rules"} or len(text) > 300:
             continue
         rendered = f"- [недавнее: {category}] {text}"
         if used_chars + len(rendered) > max_dynamic_chars:

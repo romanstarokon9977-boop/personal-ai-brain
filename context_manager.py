@@ -1532,3 +1532,12 @@ def fit_local_dispatch_budget(messages, *, budget_chars=0, tools=None):
             ]
     size = _total_size(projected)
     return projected, {"fits": size <= safe_budget, "size": size, "safe_budget": safe_budget}
+
+
+def refresh_turn_context(messages, fresh):
+    """Replace generated per-turn context, not persistent chat or owner memory."""
+    transient = {"memory", "chat_recall", "skill_guidance", "privacy_boundary", "owner_moral_memory"}
+    return [
+        m for m in messages
+        if not (m.get("role") == "system" and m.get("name") in transient)
+    ] + list(fresh)
