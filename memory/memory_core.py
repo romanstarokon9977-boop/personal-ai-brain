@@ -49,6 +49,7 @@ class MemoryWriteError(Exception):
 
 
 CATEGORIES = {
+    "moral_rules",
     "preferences",
     "brain_info",
     "arch_rules",
@@ -357,7 +358,7 @@ def show_memory():
     for e in entries:
         by_cat.setdefault(e.get("category", "facts"), []).append(e)
 
-    for cat in ("preferences", "brain_info", "arch_rules", "dev_rules", "facts"):
+    for cat in ("preferences", "brain_info", "arch_rules", "dev_rules", "facts", "moral_rules"):
         items = by_cat.get(cat, [])
         if not items:
             continue
@@ -916,6 +917,7 @@ def auto_importance(text, category):
         "preferences": 7,
         "brain_info": 6,
         "arch_rules": 8,
+        "moral_rules": 8,
         "dev_rules": 9,
         "facts": 5,
     }.get(category, 5)

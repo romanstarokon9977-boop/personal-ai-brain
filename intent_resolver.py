@@ -237,3 +237,22 @@ def memory_edit_request(text: str):
     if match:
         return match.group(1).lower(), match.group(2).strip()
     return None
+
+
+def categorized_memory_request(text):
+    """Explicit owner category, independent of model classification."""
+    if not isinstance(text, str) or len(text) > 8192 or any(ord(c) < 32 or ord(c) == 127 for c in text):
+        return None
+    aliases = {
+        "моральные принципы": "moral_rules",
+        "архитектурные принципы": "arch_rules",
+        "правила разработки": "dev_rules",
+        "мои предпочтения": "preferences",
+        "информацию о себе": "brain_info",
+        "факт": "facts",
+    }
+    for phrase, category in aliases.items():
+        match = re.fullmatch(r"запомни " + phrase + r"(?:\s*:\s*|\s+)(.+)", text.strip(), re.IGNORECASE)
+        if match and match.group(1).strip():
+            return category, match.group(1).strip()
+    return None
