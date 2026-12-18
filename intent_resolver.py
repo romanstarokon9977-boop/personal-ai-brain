@@ -215,10 +215,25 @@ def memory_command(text: str) -> str | None:
     rules = (
         (r"найди в памяти[: ]+(.+)", "память найти "),
         (r"покажи (?:карточку|происхождение) записи памяти (?:id )?([0-9a-f]{8,36})[.!?]?", "память карточка "),
-        (r"подтверди кандидата памяти (?:id )?([0-9a-f]{8,36})[.!?]?", "память подтвердить "),
+        (r"подтверди кандидата памяти (?:id )?(cand_[0-9]{8}_[0-9]{6}_[0-9a-f]{12}|[0-9a-f]{8,36})[.!?]?", "память подтвердить "),
     )
     for pattern, prefix in rules:
         match = re.fullmatch(pattern, text.strip(), re.IGNORECASE)
         if match:
             return prefix + match.group(1).strip()
+    return None
+
+
+def memory_edit_request(text: str):
+    """Parse an explicit owner-terminal edit; authorization stays in the handler."""
+    if not isinstance(text, str) or len(text) > 8192:
+        return None
+    if any(ord(c) < 32 or ord(c) == 127 for c in text):
+        return None
+    match = re.fullmatch(
+        r"измени запись памяти ([0-9a-f]{8}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}) на:\s*(.+)",
+        text.strip(), re.IGNORECASE,
+    )
+    if match:
+        return match.group(1).lower(), match.group(2).strip()
     return None
