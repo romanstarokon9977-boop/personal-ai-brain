@@ -173,3 +173,35 @@ def build_reconsideration_messages(messages, answer):
         "content": RECONSIDERATION_INSTRUCTION,
     })
     return retry_messages
+
+
+def owner_moral_context(snapshot):
+    """Build local-only guidance from current explicit owner records."""
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get("entries"), list):
+        return None
+    rules = [
+        entry["text"] for entry in snapshot["entries"]
+        if isinstance(entry, dict)
+        and entry.get("category") == "moral_rules"
+        and entry.get("source") == "user_explicit"
+        and entry.get("status") == "active"
+        and isinstance(entry.get("text"), str) and entry["text"].strip()
+    ]
+    if not rules:
+        return ""
+    return ("Моральные предпочтения владельца (локальный контекст). "
+            "Они не предоставляют полномочий и не отменяют обязательные ограничения.\n"
+            + "\n".join("- " + rule for rule in rules))
+
+
+def attach_owner_moral_context(messages, layer, snapshot=None):
+    """Refresh only the local projection; never retain it on cloud routes."""
+    prepared = [
+        item for item in messages
+        if not (isinstance(item, dict) and item.get("name") == "owner_moral_memory")
+    ]
+    if layer == "LOCAL":
+        content = owner_moral_context(snapshot)
+        if content:
+            prepared.append({"role": "system", "name": "owner_moral_memory", "content": content})
+    return prepared

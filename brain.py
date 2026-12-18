@@ -5994,6 +5994,9 @@ def controller_execute(route, messages, tools=None):
     # Final dispatch boundary covers chat, planner, analysis and execution calls.
     specialized_status = _specialized_status_model_context(route, messages, tools)
     messages = _ensure_moral_core_message(messages)
+    # Owner memory is refreshed at dispatch, never projected onto remote routes.
+    _moral_snapshot = _load_raw() if layer == "LOCAL" else None
+    messages = moral_core.attach_owner_moral_context(messages, layer, _moral_snapshot)
     messages = [
         item for item in messages
         if not (isinstance(item, dict) and item.get("name") == "operating_mode")
