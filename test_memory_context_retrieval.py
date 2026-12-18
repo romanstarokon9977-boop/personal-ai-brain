@@ -72,5 +72,33 @@ class RelevantMemoryRetrievalTests(unittest.TestCase):
         self.assertNotIn(oversized_rule, result)
 
 
+    def test_greeting_does_not_load_unrelated_large_rules_or_recent_facts(self):
+        first = "Привязка модулей. " + "архитектура " * 190
+        second = "Привилегии доступа. " + "проверка " * 290
+        entries = [
+            {"id": "a", "text": first, "category": "arch_rules", "importance": 10, "status": "active"},
+            {"id": "b", "text": second, "category": "arch_rules", "importance": 10, "status": "active"},
+            {"id": "c", "text": "Свежий факт", "category": "facts", "importance": 5, "status": "active"},
+        ]
+        with mock.patch.object(memory_core, "_load_raw", return_value={"entries": entries}) as load:
+            greeting = memory_core.get_relevant_memory("Привет!")
+            load.assert_not_called()
+            self.assertLess(len(greeting), 500)
+            self.assertNotIn("Свежий факт", greeting)
+            related = memory_core.get_relevant_memory("архитектура")
+        self.assertIn(first, related)
+        self.assertNotIn(second, related)
+        self.assertEqual(len(entries), 3)
+
+    def test_automatic_context_requires_more_than_four_letter_prefix(self):
+        score = memory_core._context_relevance_score
+        entry = {"text": "Привязка и привилегии доступа", "importance": 10}
+        self.assertEqual(score(entry, ["привет"], "привет"), 0)
+        entry = {"text": "архитектура модулей", "importance": 10}
+        self.assertGreater(score(entry, ["архитектуры"], "архитектуры"), 0)
+        self.assertEqual(score({"text": "database", "importance": 10}, ["data"], "data"), 0)
+        self.assertGreater(score({"text": "Python", "importance": 5}, ["python"], "python"), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
