@@ -93,7 +93,7 @@ import action_audit
 import git_readonly
 import skills_manager
 from command_menu import render_command_menu
-from intent_resolver import read_only_command, model_command, mode_command, cloud_model_id, inspection_command, chat_task_command, memory_command, memory_edit_request
+from intent_resolver import read_only_command, model_command, mode_command, cloud_model_id, inspection_command, chat_task_command, memory_command, memory_edit_request, categorized_memory_request
 import tool_catalog as phase4_tool_catalog
 import tool_proposals as phase4_tool_proposals
 import tool_proposal_manager as phase4_proposal_manager
@@ -3124,8 +3124,9 @@ def handle_run_command(question):
                 print(f"\n💡 Подсказка: {hint}")
 
 
-def handle_remember_command(question):
-    candidate = detect_fact_candidate(question)
+def handle_remember_command(question, explicit_category=None, explicit_text=None):
+    candidate = ({"text": explicit_text, "category": explicit_category, "source": "user_explicit", "confidence": 1.0}
+                 if explicit_category is not None else detect_fact_candidate(question))
     if not candidate:
         print("⚠️ Не удалось выделить содержимое для сохранения. Память не изменена.")
         return
@@ -3157,6 +3158,9 @@ def handle_remember_command(question):
             print(f"⚠️ Сохранение не подтверждено: read-back нашёл {len(matches)} точных записей.")
             return
         saved = matches[0]
+        if explicit_category is not None and saved.get("category") != explicit_category:
+            print("⚠ Запись существует в другой категории. Изменение категории требуется отдельно.")
+            return
         if saved.get("source") != candidate.get("source", "user_explicit"):
             print("⚠️ Запись найдена, но источник не совпал. Результат не подтверждён.")
             return
@@ -3920,6 +3924,10 @@ def main():
 
         # Direct terminal input only; preserve original question and all
         # existing handlers, permissions and routing for unmatched input.
+        _categorized_memory = categorized_memory_request(question)
+        if _categorized_memory is not None:
+            handle_remember_command(question, *_categorized_memory)
+            continue
         _memory_edit = memory_edit_request(question)
         if _memory_edit is not None:
             handle_owner_memory_edit(*_memory_edit)
