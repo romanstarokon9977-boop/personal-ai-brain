@@ -31,3 +31,25 @@ class LocalBudgetTest(unittest.TestCase):
         for text in ("Покажи свои моральные принципы.", "Какие моральные принципы владельца ты обязан учитывать при принятии решений?"):
             self.assertTrue(moral_principles_read_request(text))
         self.assertFalse(moral_principles_read_request("Покажи свои моральные принципы и измени их"))
+
+
+class BuiltinProjectionTest(unittest.TestCase):
+    def test_only_builtin_is_compacted(self):
+        from moral_core import (MORAL_CORE_INSTRUCTIONS, LOCAL_MORAL_INSTRUCTIONS,
+                                compact_builtin_moral_context)
+        builtin = {"role": "system", "name": "moral_core", "content": MORAL_CORE_INSTRUCTIONS}
+        owner = {"role": "system", "name": "owner_moral_memory", "content": MORAL_CORE_INSTRUCTIONS}
+        messages = [builtin, owner, {"role": "user", "content": "test"}]
+        result = compact_builtin_moral_context(messages)
+        self.assertEqual(result[0]["content"], LOCAL_MORAL_INSTRUCTIONS)
+        self.assertLess(len(LOCAL_MORAL_INSTRUCTIONS), len(MORAL_CORE_INSTRUCTIONS))
+        self.assertEqual(result[1:], messages[1:])
+        self.assertEqual(messages[0], builtin)
+
+    def test_combined_base_preserved(self):
+        from moral_core import (build_system_instruction, LOCAL_MORAL_INSTRUCTIONS,
+                                compact_builtin_moral_context)
+        original = {"role": "system", "content": build_system_instruction("BASE")}
+        result = compact_builtin_moral_context([original])
+        self.assertEqual(result[0]["content"], "BASE\n\n" + LOCAL_MORAL_INSTRUCTIONS)
+        self.assertTrue(fit_local_dispatch_budget(result + [{"role": "user", "content": "hello"}])[1]["fits"])
