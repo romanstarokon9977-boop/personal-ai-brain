@@ -4794,12 +4794,11 @@ def main():
         except Exception:
             last_memory_entry_id = None
 
-        messages.extend(_build_private_context_messages(
-            layer,
-            question,
-            _active_chat_domain,
-            _active_chat_id,
-        ))
+        messages[:] = context_manager.refresh_turn_context(
+            messages, _build_private_context_messages(
+                layer, question, _active_chat_domain, _active_chat_id
+            )
+        )
 
         messages.append({
             "role": "user",
@@ -4965,7 +4964,8 @@ def main():
                 _persist_messages = [
                     _m for _m in messages
                     if not (_m.get("role") == "system"
-                            and _m.get("name") in ("memory", "chat_recall"))
+                            and _m.get("name") in ("memory", "chat_recall", "skill_guidance",
+                                           "privacy_boundary", "owner_moral_memory"))
                 ]
                 chat_system.save_chat({
                     "id": _active_chat_id,
@@ -5000,6 +5000,9 @@ def main():
             if _status_pilot_turn:
                 print(_local_status_failure_message(result))
                 continue  # Preserve the manual model lock; no fallback.
+            if layer == "LOCAL" and state.get("model_lock_type") == "MANUAL":
+                print(f"⚠ Локальный запрос не выполнен: {error}. Выбранная модель сохранена.")
+                continue
             # P0.6: humanized user-facing errors, internal codes unchanged
             if _err_type == "RATE_LIMIT":
                 print("⚠ Достигнут доступный лимит модели. Пробую другую модель...")
@@ -8043,7 +8046,8 @@ def _execute_with_fallback_impl(task, initial_route, messages, max_attempts=3):
             return False, result
         _err_type = classify_error(error)
         if initial_layer == "LOCAL" and (
-            _err_type == "TIMEOUT"
+            state.get("model_lock_type") == "MANUAL"
+            or _err_type == "TIMEOUT"
             or result.get("error") == "LOCAL_CONTEXT_BUDGET_EXCEEDED"
         ):
             print("\n⚠ Локальный запрос не завершён. Повтор не выполняется; выбор модели сохранён.")
