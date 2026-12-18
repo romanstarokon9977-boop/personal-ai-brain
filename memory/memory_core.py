@@ -694,6 +694,11 @@ def get_relevant_memory(query, max_results=3):
     if not query or not query.strip():
         return "\n".join(lines)
 
+    # A standalone greeting does not need dynamic memory or recent facts.
+    # This is a bounded read-only projection; moral rules are attached separately.
+    if re.fullmatch(r"(?:привет|здравствуй|здравствуйте|доброе утро|добрый день|добрый вечер|hello|hi)[.!?\s]*", _normalize(query)):
+        return "\n".join(lines)
+
     data = _load_raw()
     if data is None:
         lines.append("\n⚠️ MEMORY_READ_FAILED: динамическая память недоступна (базовый профиль сохранён).")
@@ -721,7 +726,7 @@ def get_relevant_memory(query, max_results=3):
         # Moral rules have a dedicated, complete dispatch projection.
         if category == "moral_rules":
             continue
-        score = _score_entry(e, query_words, query) - e.get("importance", 5) / 5.0
+        score = _context_relevance_score(e, query_words, query)
         if score > 0:
             scored.append((score, e))
 
@@ -748,7 +753,7 @@ def get_relevant_memory(query, max_results=3):
         fact_lines.append(rendered)
         used_chars += len(rendered)
 
-    # Fresh fallback keeps recent short facts and bounded architecture/dev rules.
+    # Fresh fallback keeps recent short ordinary facts only.
     # Large notes/logs in other categories never enter model context.
     fresh_added = 0
     for e in reversed(entries):
@@ -797,6 +802,40 @@ def _normalize_words(text):
         "есть", "быть", "был", "была", "были",
     }
     return [w for w in words if len(w) >= 3 and w not in stop]
+
+
+def _context_relevance_score(entry, query_words, raw_query):
+    """Conservative lexical relevance for automatic context only.
+
+    Explicit memory search keeps its established broader matching semantics.
+    Russian inflection matches need a substantial common stem and at most
+    two differing terminal characters per word; four-letter prefixes alone
+    are not evidence of relevance. Importance is not part of this score.
+    """
+    text = _normalize(entry["text"])
+    entry_words = set(re.findall(r"[а-яa-z0-9+#]+", text))
+    score = 0
+    for qw in query_words:
+        if qw in entry_words:
+            score += 2
+            continue
+        if not re.fullmatch(r"[а-я]+", qw):
+            continue
+        for ew in entry_words:
+            if not re.fullmatch(r"[а-я]+", ew):
+                continue
+            common = 0
+            for a, b in zip(qw, ew):
+                if a != b:
+                    break
+                common += 1
+            if common >= 5 and max(len(qw), len(ew)) - common <= 2:
+                score += 1
+                break
+    phrase = _normalize(raw_query)
+    if phrase and re.search(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", text):
+        score += 5
+    return score
 
 
 def _score_entry(entry, query_words, raw_query):
