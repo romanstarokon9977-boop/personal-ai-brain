@@ -681,7 +681,38 @@ def preview_guarded_semantic_memory_consolidation(
 # РЕЛЕВАНТНОСТЬ ДЛЯ КОНТЕКСТА МОДЕЛИ
 # ============================================================
 
-def get_relevant_memory(query, max_results=3):
+# Automatic context selection only: not a permission or execution classifier.
+# Keep project rules accessible to explicit project queries and to work requests
+# in an explicitly selected project domain, without treating generic words such
+# as "результат" or "готов" as evidence of a development task.
+_RULE_SCOPE_MARKERS = re.compile(
+    r"\b(?:архитектур\w*|разработ\w*|программирован\w*|репозитор\w*|"
+    r"рефактор\w*|модул\w*|git(?:hub)?|brain|брейн\w*|"
+    r"architecture|development|refactor\w*|pull\s+request|коммит\w*)\b"
+)
+_PROJECT_ACTION_MARKERS = re.compile(
+    r"^(?:продолж\w*|реализ\w*|исправ\w*|доработ\w*|"
+    r"обнов\w*|проверь|проверить|выполни|сливай|сделай|"
+    r"continue|implement|fix|merge)\b"
+)
+_CONTEXT_FORMAT_WORDS = frozenset({
+    "ответь", "ответьте", "ответ", "ответа", "кратко", "краткий",
+    "одним", "словом", "пожалуйста", "скажи", "скажите", "можно",
+    "если", "утверждать", "answer", "briefly", "please",
+})
+
+
+def _rule_context_requested(query, context_domain=None):
+    normalized = _normalize(query)
+    if _RULE_SCOPE_MARKERS.search(normalized):
+        return True
+    return (
+        context_domain in {"brain", "development"}
+        and bool(_PROJECT_ACTION_MARKERS.search(normalized))
+    )
+
+
+def get_relevant_memory(query, max_results=3, *, context_domain=None):
     """Возвращает контекст памяти: базовый профиль (Core) + релевантные факты (Dynamic)."""
     lines = [
         "Контекст профиля и среды (учитывай фоново, не зачитывай пользователю вслух):",
@@ -707,17 +738,23 @@ def get_relevant_memory(query, max_results=3):
     if not entries:
         return "\n".join(lines)
 
-    query_words = _normalize_words(query)
+    rule_context = _rule_context_requested(query, context_domain)
+    query_words = [word for word in _normalize_words(query)
+                   if word not in _CONTEXT_FORMAT_WORDS]
     scored = []
 
     # Ordinary facts stay small to prevent logs from flooding model context.
     # Explicit architecture/development rules are allowed a bounded larger budget;
     # this function is attached only to LOCAL private-context assembly.
     max_rule_chars = 6000
-    max_dynamic_chars = 9000
+    # Whole ordinary entries only. The token preflight remains authoritative;
+    # this small conversational budget prevents weak matches from consuming it.
+    max_dynamic_chars = 9000 if rule_context else 400
     for e in entries:
         text = e.get("text", "")
         category = e.get("category", "facts")
+        if category in {"arch_rules", "dev_rules"} and not rule_context:
+            continue
         if len(text) > 300 and not (
             category in {"arch_rules", "dev_rules"} and len(text) <= max_rule_chars
         ):
@@ -742,7 +779,7 @@ def get_relevant_memory(query, max_results=3):
     )
 
     dynamic_entries = scored[:max_results]
-    shown_ids = {e.get("id") for _, e in dynamic_entries}
+    shown_ids = set()
     fact_lines = []
     used_chars = 0
     for score, e in dynamic_entries:
@@ -751,6 +788,7 @@ def get_relevant_memory(query, max_results=3):
         if used_chars + len(rendered) > max_dynamic_chars:
             continue
         fact_lines.append(rendered)
+        shown_ids.add(e.get("id"))
         used_chars += len(rendered)
 
     # Recent unrelated facts used to be attached to every request.

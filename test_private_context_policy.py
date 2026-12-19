@@ -106,7 +106,7 @@ class PrivateContextPolicyTests(unittest.TestCase):
             {item["name"] for item in messages},
             {"memory", "chat_recall", "skill_guidance"},
         )
-        memory.assert_called_once_with("private query")
+        memory.assert_called_once_with("private query", context_domain="personal")
         history.assert_called_once_with(
             "private query",
             context_domain="personal",
