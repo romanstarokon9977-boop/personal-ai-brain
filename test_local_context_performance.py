@@ -156,6 +156,15 @@ class LocalContextPerformanceTests(unittest.TestCase):
                     self.assertNotIn(filler_marker, memory_after)
                 if target_size < 4000:
                     self.assertFalse(diag["trimmed"])
+    def test_development_rules_survive_trim(self):
+        protected = "Правило разработки " * 100
+        memory = ("Контекст профиля и среды:\n- Базовый профиль.\n"
+                  "Дополнительные релевантные факты:\n- [dev_rules] " + protected
+                  + "\n- [facts] " + "обычный факт " * 400)
+        trimmed = context_manager._trim_memory_to_core(memory, 500)
+        self.assertIn(protected.strip(), trimmed)
+        self.assertNotIn("обычный факт", trimmed)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -75,6 +75,7 @@ from memory.read_only_audit import audit_memory, inspect_memory_entry
 import mcp_bridge
 import tool_registry
 import context_manager
+import local_context_runtime
 import privacy_policy
 from providers import CallableProviderAdapter, ProviderCapabilities, ProviderRegistry, normalize_error_code
 import project_context
@@ -5493,6 +5494,20 @@ def ask_local_model(service, messages, tools=None):
     if tools:
         payload["tools"] = tools
 
+    # Use the actual server template and tokenizer, never send private data
+    # anywhere other than the managed loopback endpoint. The char guard is
+    # retained when this server build cannot provide a valid measurement.
+    budget = service.get("_local_context_budget")
+    preflight = None
+    if budget and not tools:
+        preflight = local_context_runtime.check_budget(service, messages, budget)
+        print(local_context_runtime.format_preflight(preflight))
+        if not preflight["fits"]:
+            return False, {"error": "LOCAL_CONTEXT_BUDGET_EXCEEDED",
+                           "time": 0.0, "http_attempts": 0,
+                           "local_context": preflight}
+        payload["cache_prompt"] = True
+
     started = time.time()
 
     response = None
@@ -5528,6 +5543,7 @@ def ask_local_model(service, messages, tools=None):
             "error": last_error,
             "time": time.time() - started,
             "http_attempts": attempt + 1,
+            **({"local_context": preflight} if preflight is not None else {}),
         }
 
     elapsed = time.time() - started
@@ -5576,6 +5592,10 @@ def ask_local_model(service, messages, tools=None):
         if type(usage.get(key)) is int and usage[key] >= 0
     }
 
+    performance = local_context_runtime.performance_metrics(data)
+    if preflight is not None:
+        print(local_context_runtime.format_performance(performance))
+
     return True, {
         "answer": answer,
         "model": actual_model,
@@ -5583,6 +5603,8 @@ def ask_local_model(service, messages, tools=None):
         "time": elapsed,
         "tool_calls": tool_calls,
         "token_metrics": token_metrics,
+        **({"local_context": preflight, "local_performance": performance}
+           if preflight is not None else {}),
         "http_attempts": attempt + 1,
     }
 
@@ -6147,7 +6169,18 @@ def controller_execute(route, messages, tools=None):
             local_messages, _fit = context_manager.fit_local_dispatch_budget(
                 local_messages, tools=tools
             )
-            if not _fit["fits"]:
+            # Known managed, text-only routes can measure the actual chat template.
+            # For unknown routes or tool schemas retain the conservative char gate.
+            _config = LOCAL_SERVER_CONFIGS.get(model_id, {})
+            if not tools and local_context_runtime.managed_service(service, _config):
+                local_messages = local_context_runtime.stable_prefix(local_messages)
+                service = {**service, "_local_context_budget": {
+                    "window": _config["ctx_size"],
+                    "char_fits": _fit["fits"],
+                    "context_chars": _fit["size"],
+                    "safe_budget": _fit["safe_budget"],
+                }}
+            elif not _fit["fits"]:
                 print(f"⚠ LOCAL: защищённый контекст {_fit['size']} > {_fit['safe_budget']} символов. Запрос не отправлен.")
                 return False, {
                     "error": "LOCAL_CONTEXT_BUDGET_EXCEEDED",

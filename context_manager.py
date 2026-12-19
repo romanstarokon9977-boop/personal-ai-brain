@@ -707,7 +707,7 @@ def _head_tail_trim(text: str, max_chars: int) -> str:
 # ============================================================
 
 def _trim_memory_to_core(content: str, max_chars: Optional[int] = None) -> str:
-    """Keep the complete arch_rules blocks; trim ordinary facts first.
+    """Keep complete arch_rules and dev_rules blocks; trim ordinary facts first.
 
     If the protected memory block cannot fit max_chars, keep it intact.
     The caller reports the over-budget condition instead of silently truncating
@@ -739,9 +739,8 @@ def _trim_memory_to_core(content: str, max_chars: Optional[int] = None) -> str:
     ordinary = []
     for block in blocks:
         first_line = block[0]
-        if first_line.startswith("- [arch_rules]") or first_line.startswith(
-            "- [недавнее: arch_rules]"
-        ):
+        if first_line.startswith(("- [arch_rules]", "- [недавнее: arch_rules]",
+                                  "- [dev_rules]", "- [недавнее: dev_rules]")):
             protected.append("\n".join(block).rstrip())
         else:
             ordinary.append("\n".join(block).rstrip())
