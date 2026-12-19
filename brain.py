@@ -69,7 +69,7 @@ import chat_system
 from input_collector import _collect_multiline_input, _collect_burst_input
 
 from collections import defaultdict
-from memory.memory_core import load_memory, add_memory, show_memory, show_all_memory, find_memory, status_memory, clear_memory, get_relevant_memory, update_memory_entry, _load_raw, delete_memory, _normalize_words, _score_entry, load_entries_for_fact_extraction, MEMORY_FILE
+from memory.memory_core import load_memory, add_memory, show_memory, show_all_memory, find_memory, status_memory, clear_memory, get_relevant_memory, LOCAL_PROFILE_PREFIX, update_memory_entry, _load_raw, delete_memory, _normalize_words, _score_entry, load_entries_for_fact_extraction, MEMORY_FILE
 from memory.fact_extractor import (process_extraction_flow, load_candidates, save_candidate, approve_candidate, clear_candidates, detect_fact_candidate, is_explicit_memory_request, CandidateQueueError, resolve_candidate_id)
 from memory.read_only_audit import audit_memory, inspect_memory_entry
 import mcp_bridge
@@ -6099,6 +6099,12 @@ def controller_execute(route, messages, tools=None):
     # Only the proposal payload is projected; caller context remains intact.
     if specialized_status is not None:
         messages = specialized_status
+    if layer == "LOCAL" and model_id == "qwen3" and ACTIVE_MODE == "conversation" and not tools:
+        messages, _projection = local_context_runtime.compact_public_context(
+            messages, LOCAL_PROFILE_PREFIX
+        )
+        if _projection["applied"]:
+            print(f"  [LOCAL_PREFIX] history_omitted={_projection['history_omitted']}")
     # Context Manager: подготовка контекста перед отправкой модели
     try:
         prepared_messages, cm_diag = context_manager.prepare_context(messages, layer)

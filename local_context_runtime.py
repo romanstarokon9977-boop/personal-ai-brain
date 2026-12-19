@@ -5,7 +5,9 @@ guard remains a fallback for unsupported or temporarily unavailable endpoints.
 The mobile prompt limit is deliberately conservative and is not a latency SLA.
 """
 import math
+import re
 import requests
+import moral_core
 
 MOBILE_PROMPT_LIMIT = 1024
 TEMPLATE_MARGIN = 16
@@ -35,6 +37,69 @@ def stable_prefix(messages):
     stable = [m for m in system if m.get("name") not in _DYNAMIC_NAMES]
     dynamic = [m for m in system if m.get("name") in _DYNAMIC_NAMES]
     return stable + dynamic + dialogue
+
+
+# Intentionally narrow: the text specifies a complete standalone utterance.
+# Never apply to open-ended instructions, references or tool interactions.
+_STANDALONE = re.compile(
+    r"(?:привет|здравствуй|здравствуйте|доброе утро|добрый день|добрый вечер|"
+    r"hello|hi)[.!? ]*|(?:ответь|ответьте) одним словом:\s*[а-яёa-z0-9-]{1,32}[.! ]*",
+    re.IGNORECASE,
+)
+
+
+def compact_public_context(messages, profile_prefix):
+    """Reduce only known framing on ordinary Qwen3 text requests.
+
+    The first system message must exactly match the canonical compact base.
+    Unknown/custom prompts, tool interactions and non-string content are left
+    untouched. Preserve the full dynamic memory suffix and owner rule text.
+    Drop prior dialogue/recall only for narrowly self-contained utterances.
+    This projection never mutates stored or caller history.
+    """
+    original = list(messages)
+    canonical = (moral_core.BASE_SYSTEM_INSTRUCTION + "\n\n"
+                 + moral_core.LOCAL_MORAL_INSTRUCTIONS)
+    if (not original or original[0].get("role") != "system"
+            or original[0].get("name") is not None
+            or original[0].get("content") != canonical
+            or not isinstance(profile_prefix, str) or not profile_prefix
+            or any(m.get("tool_calls") or m.get("role") not in {"system", "user", "assistant"}
+                   or not isinstance(m.get("content"), str)
+                   or "[РЕЗУЛЬТАТ ИНСТРУМЕНТА]" in m["content"]
+                   for m in original)):
+        return original, {"applied": False, "history_omitted": 0}
+
+    # A separate private block retains the environment; do not cache it.
+    profile_compact = (
+        "Private profile (use silently): primary language Russian; "
+        "environment Android, POCO F6, Termux."
+    )
+    projected = [{**original[0], "content": moral_core.local_public_prefix()}]
+    for msg in original[1:]:
+        name = msg.get("name")
+        content = msg["content"]
+        if msg["role"] == "system":
+            if name == "memory" and (
+                content == profile_prefix or content.startswith(profile_prefix + "\n")
+            ):
+                content = profile_compact + content[len(profile_prefix):]
+            elif name == "owner_moral_memory" and content.startswith(moral_core.OWNER_MORAL_HEADER):
+                content = "Private owner moral preferences:\n" + content[len(moral_core.OWNER_MORAL_HEADER):]
+        projected.append({**msg, "content": content} if content != msg["content"] else msg)
+
+    omitted = 0
+    if (projected[-1]["role"] == "user"
+            and len(projected[-1]["content"]) <= 100
+            and "\n" not in projected[-1]["content"]
+            and _STANDALONE.fullmatch(projected[-1]["content"].strip())):
+        # Only optional history, never the current request or system rules.
+        reduced = [m for m in projected[:-1] if m["role"] == "system"
+                   and m.get("name") not in {"chat_recall", "history_summary"}]
+        reduced.append(projected[-1])
+        omitted = len(projected) - len(reduced)
+        projected = reduced
+    return projected, {"applied": True, "history_omitted": omitted}
 
 
 def count_prompt_tokens(service, messages):

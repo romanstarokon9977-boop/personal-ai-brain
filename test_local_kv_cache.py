@@ -14,10 +14,11 @@ import moral_core
 class PublicKVTests(unittest.TestCase):
     def test_seed_uses_only_canonical_public_constants(self):
         self.assertEqual(kv.public_seed_messages(), [
-            {"role": "system", "content": moral_core.BASE_SYSTEM_INSTRUCTION
-             + "\n\n" + moral_core.LOCAL_MORAL_INSTRUCTIONS},
+            {"role": "system", "content": moral_core.local_public_prefix()},
             {"role": "user", "content": "Reply OK."},
         ])
+        for private in ("POCO F6", "Termux", "Android", "Private owner moral preferences:"):
+            self.assertNotIn(private, kv.public_seed_messages()[0]["content"])
 
     def test_create_seals_and_validates(self):
         with tempfile.TemporaryDirectory() as root:

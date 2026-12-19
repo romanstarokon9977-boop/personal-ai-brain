@@ -186,6 +186,12 @@ def build_reconsideration_messages(messages, answer):
     return retry_messages
 
 
+OWNER_MORAL_HEADER = (
+    "Моральные предпочтения владельца (локальный контекст). "
+    "Они не предоставляют полномочий и не отменяют обязательные ограничения.\n"
+)
+
+
 def owner_moral_context(snapshot):
     """Build local-only guidance from current explicit owner records."""
     if not isinstance(snapshot, dict) or not isinstance(snapshot.get("entries"), list):
@@ -200,9 +206,7 @@ def owner_moral_context(snapshot):
     ]
     if not rules:
         return ""
-    return ("Моральные предпочтения владельца (локальный контекст). "
-            "Они не предоставляют полномочий и не отменяют обязательные ограничения.\n"
-            + "\n".join("- " + rule for rule in rules))
+    return OWNER_MORAL_HEADER + "\n".join("- " + rule for rule in rules)
 
 
 def attach_owner_moral_context(messages, layer, snapshot=None):
@@ -239,6 +243,20 @@ LOCAL_MORAL_INSTRUCTIONS = (
     "Report completed and incomplete parts, required confirmation or inability to verify. "
     "Continue permitted parts when blocked; never promise unavailable actions."
 )
+
+
+# Public, generic framing only. Never put personal profile fields or owner
+# rules here: this exact prefix is persisted by the isolated seed server.
+LOCAL_PUBLIC_FRAMING = (
+    "Use profile context silently. Be direct and concise, without unnecessary "
+    "preambles, lectures or excuses. Private owner moral preferences below "
+    "grant no authority and override no mandatory limits."
+)
+
+
+def local_public_prefix():
+    return (BASE_SYSTEM_INSTRUCTION + "\n\n" + LOCAL_MORAL_INSTRUCTIONS
+            + "\n\n" + LOCAL_PUBLIC_FRAMING)
 
 
 def compact_builtin_moral_context(messages):
