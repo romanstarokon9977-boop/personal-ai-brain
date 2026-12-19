@@ -33,3 +33,30 @@ save/restore capability. A future opt-in implementation requires a synthetic
 public-prefix-only cache, exact binary/model/template identity validation,
 private storage, integrity verification, safe invalidation, explicit ownership
 and a tested no-private-data path. No saved live conversation slot.
+
+## Integrated public-prefix persistence (PR)
+
+The normal Qwen3 startup prepares a cache under private Termux runtime storage.
+The seed process uses a separate loopback port (18085), a random API key,
+only public checked-in instructions and a synthetic user message. Save is
+called only on that process, which is stopped before the cache is published.
+The working server receives a 0500 directory and 0400 cache/manifest and calls
+restore only. This prevents normal filesystem writes by the unprivileged
+server, not malicious same-UID/root code. Never save a live slot.
+
+The cache identity hashes the full GGUF, server binary, adjacent shared
+libraries, launch arguments and public seed. Hashing the 2.32 GiB model has a
+startup cost; measure prepare_s separately from model loading and inference.
+Unknown LLAMA_ARG_* overrides, non-Termux/root, invalid files, auth failures or
+unsupported API fail cold. A changed identity creates a new cache; corrupt
+existing entries are bypassed, not overwritten. Old identities are not
+automatically removed. BRAIN_LOCAL_KV_CACHE=0 disables the feature for the
+current environment. This is not encryption or a comprehensive OS security
+boundary.
+
+Physical acceptance: first startup logs BUILT and RESTORED, second startup
+logs HIT and RESTORED. Verify actual prompt cached_tokens and time for first
+request, not just restore success. Verify that the sealed directory has no
+write permission and only the expected two files. No user data should be
+written into cache. Full model behavior and total startup time remain device
+gates.
