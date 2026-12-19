@@ -76,6 +76,7 @@ import mcp_bridge
 import tool_registry
 import context_manager
 import local_context_runtime
+import local_kv_cache
 import privacy_policy
 from providers import CallableProviderAdapter, ProviderCapabilities, ProviderRegistry, normalize_error_code
 import project_context
@@ -3033,6 +3034,14 @@ def start_local_server(name):
         "--n-gpu-layers", "0",
     ]
 
+    # Only the managed Qwen3 process may restore a sealed public seed.
+    # Creation runs in a separate authenticated, synthetic-only process.
+    _kv_cache = None
+    if name == "qwen3":
+        _kv_cache = local_kv_cache.prepare_public_cache(cmd)
+        if _kv_cache is not None:
+            cmd += ["--slot-save-path", str(_kv_cache["directory"]) + "/"]
+
     try:
         # Audit #12a' LLAMA_STABILITY: log vmesto /dev/null - predsmertnye
         # zapisi servera vidny; povedenie (privyazka k sessii, avtoklin,
@@ -3051,7 +3060,12 @@ def start_local_server(name):
         for _ in range(90):
             time.sleep(1)
             if check_local_health(service, timeout=1):
+                if _kv_cache is not None:
+                    # No save operation is ever called against the live server.
+                    local_kv_cache.restore_public_cache(service, _kv_cache)
                 return True
+            if proc.poll() is not None:
+                break
 
         print(f"  ⚠ {name}: не ответил за 90 сек")
         return False
@@ -3760,14 +3774,7 @@ def main():
 
     messages.append({
         "role": "system",
-        "content": moral_core.build_system_instruction(
-            "Ты — Personal AI Brain, персональный AI-ассистент пользователя. "
-            "Всегда отвечай на русском языке, если пользователь не просит иначе. "
-            "Давай короткие, конкретные и точные ответы. "
-            "Если пишешь код, добавляй комментарии на русском. "
-            "Для изменения файлов ВСЕГДА вызывай инструменты file_edit или write_file. "
-            "НИКОГДА не выводи изменённый код в текст ответа — изменения применяются только через вызов инструментов."
-        )
+        "content": moral_core.build_system_instruction(moral_core.BASE_SYSTEM_INSTRUCTION)
     })
 
     # Patch 2.1: восстановить conversation из active chat.

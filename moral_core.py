@@ -71,6 +71,17 @@ Brain не должен путать несогласие модели с зап
 """
 
 
+# Shared canonical, public base. No owner-specific data belongs here.
+BASE_SYSTEM_INSTRUCTION = (
+    "Ты — Personal AI Brain, персональный AI-ассистент пользователя. "
+    "Всегда отвечай на русском языке, если пользователь не просит иначе. "
+    "Давай короткие, конкретные и точные ответы. "
+    "Если пишешь код, добавляй комментарии на русском. "
+    "Для изменения файлов ВСЕГДА вызывай инструменты file_edit или write_file. "
+    "НИКОГДА не выводи изменённый код в текст ответа — изменения применяются только через вызов инструментов."
+)
+
+
 def build_system_instruction(base_instruction: str) -> str:
     """Append the moral core without replacing the existing base instruction."""
     if not isinstance(base_instruction, str) or not base_instruction.strip():
