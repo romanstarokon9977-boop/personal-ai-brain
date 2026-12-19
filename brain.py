@@ -3592,7 +3592,7 @@ def _build_private_context_messages(layer, question, active_chat_domain, active_
         }]
 
     private_messages = []
-    memory_context = get_relevant_memory(question)
+    memory_context = get_relevant_memory(question, context_domain=active_chat_domain)
     if memory_context:
         private_messages.append({
             "role": "system",
