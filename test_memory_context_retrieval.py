@@ -100,5 +100,17 @@ class RelevantMemoryRetrievalTests(unittest.TestCase):
         self.assertGreater(score({"text": "Python", "importance": 5}, ["python"], "python"), 0)
 
 
+    def test_recent_facts_only_for_time_oriented_requests(self):
+        entry = {"id": "recent", "text": "Свежая запись ORBIT-41", "category": "facts",
+                 "importance": 5, "status": "active"}
+        with mock.patch.object(memory_core, "_load_raw", return_value={"entries": [entry]}):
+            ordinary = memory_core.get_relevant_memory("Как дела?")
+            recent = memory_core.get_relevant_memory("Что было недавно?")
+            explicit = memory_core.get_relevant_memory("ORBIT-41")
+        self.assertNotIn("ORBIT-41", ordinary)
+        self.assertIn("ORBIT-41", recent)
+        self.assertIn("ORBIT-41", explicit)
+
+
 if __name__ == "__main__":
     unittest.main()
