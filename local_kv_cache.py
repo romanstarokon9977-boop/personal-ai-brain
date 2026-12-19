@@ -34,8 +34,7 @@ VERSION = 1
 def public_seed_messages():
     """Only checked-in constants; do not add runtime/profile/owner data."""
     return [
-        {"role": "system", "content": moral_core.BASE_SYSTEM_INSTRUCTION
-         + "\n\n" + moral_core.LOCAL_MORAL_INSTRUCTIONS},
+        {"role": "system", "content": moral_core.local_public_prefix()},
         {"role": "user", "content": "Reply OK."},
     ]
 
