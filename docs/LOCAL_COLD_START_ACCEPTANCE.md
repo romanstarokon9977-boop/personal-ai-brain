@@ -60,3 +60,27 @@ request, not just restore success. Verify that the sealed directory has no
 write permission and only the expected two files. No user data should be
 written into cache. Full model behavior and total startup time remain device
 gates.
+
+## Public framing and standalone dialogue projection
+
+Physical baseline after PR #181: restored 336 tokens, actually reused 326/575,
+249 evaluated, first response 37.78 s; verified prepare_s 3.42. Move only
+generic profile framing and the no-authority owner-rule wrapper into the
+canonical public prefix. The environment block and complete owner/dynamic
+rule text remain private at runtime. This changes the seed identity and
+creates a new public-only cache once; old caches are not deleted.
+
+For ordinary Qwen3 conversation with exact canonical system instructions,
+omit optional prior dialogue/recall only for standalone greetings and a
+literal one-word answer request. Unknown prompts, tool exchanges, task
+continuations and other questions retain normal history processing. Numeric
+LOCAL_PREFIX history_omitted evidence is emitted without prompt contents.
+No memory/chat files are edited by the projection.
+
+Acceptance: restart and measure both BUILT and HIT runs, report template,
+cache and evaluated token counts plus prepare_s and response time. Test
+a greeting, literal one-word request, context-dependent follow-up, moral
+verification question and explicit architecture-rule retrieval separately.
+A full protected architecture request may still exceed the 1024-token budget;
+do not silently omit protected rules to force success. No claim of general
+architecture adherence or 5–15 s first-response latency until physically tested.
