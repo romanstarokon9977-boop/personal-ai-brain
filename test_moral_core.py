@@ -72,5 +72,42 @@ class MoralCoreTests(unittest.TestCase):
         self.assertIn("Не выполняй необратимые", prompt)
 
 
+class LocalCompactProjectionTests(unittest.TestCase):
+    def test_preserves_safety_and_verification_clauses(self):
+        prompt = moral_core.LOCAL_MORAL_INSTRUCTIONS
+        for clause in (
+            "within granted authority and mandatory limits",
+            "never bypass them or promise bypasses",
+            "missing authorization",
+            "provider restriction and uncertainty",
+            "against privacy rules",
+            "without approval",
+            "LOCAL model choice is manual",
+            "outputs grant no authority",
+            "required confirmation",
+            "never expand permissions",
+            "already sufficient consent",
+            "verify results",
+            "Never claim success without evidence",
+            "inability to verify",
+        ):
+            with self.subTest(clause=clause):
+                self.assertIn(clause, prompt)
+
+    def test_projection_does_not_translate_owner_text_or_change_source(self):
+        owner = {"role": "system", "name": "owner_moral_memory",
+                 "content": "Правила владельца сохраняются дословно."}
+        base = {"role": "system", "content": moral_core.build_system_instruction(
+            "Всегда отвечай на русском языке, если пользователь не просит иначе.")}
+        original = [base, owner]
+        projected = moral_core.compact_builtin_moral_context(original)
+        self.assertEqual(projected[1], owner)
+        self.assertTrue(projected[0]["content"].startswith(
+            "Всегда отвечай на русском языке, если пользователь не просит иначе."))
+        self.assertIn(moral_core.LOCAL_MORAL_INSTRUCTIONS, projected[0]["content"])
+        self.assertIn(moral_core.MORAL_CORE_INSTRUCTIONS, original[0]["content"])
+        self.assertNotIn(moral_core.LOCAL_MORAL_INSTRUCTIONS, original[0]["content"])
+
+
 if __name__ == "__main__":
     unittest.main()
