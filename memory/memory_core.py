@@ -753,27 +753,26 @@ def get_relevant_memory(query, max_results=3):
         fact_lines.append(rendered)
         used_chars += len(rendered)
 
-    # Fresh fallback keeps recent short ordinary facts only.
-    # Large notes/logs in other categories never enter model context.
-    fresh_added = 0
-    for e in reversed(entries):
-        if fresh_added >= 2:
-            break
-        if e.get("id") in shown_ids:
-            continue
-        text = e.get("text", "")
-        category = e.get("category", "facts")
-        # Do not inject unrelated long rules merely because they are recent.
-        # Relevant rules above are still returned verbatim; no storage changes.
-        if category in {"arch_rules", "dev_rules", "moral_rules"} or len(text) > 300:
-            continue
-        rendered = f"- [недавнее: {category}] {text}"
-        if used_chars + len(rendered) > max_dynamic_chars:
-            continue
-        shown_ids.add(e.get("id"))
-        fact_lines.append(rendered)
-        used_chars += len(rendered)
-        fresh_added += 1
+    # Recent unrelated facts used to be attached to every request.
+    # Only explicitly time-oriented requests need this extra fallback.
+    if re.search(r"\b(?:недавн\w*|последн\w*|свеж\w*|только что|recent|latest)\b", _normalize(query)):
+        fresh_added = 0
+        for e in reversed(entries):
+            if fresh_added >= 2:
+                break
+            if e.get("id") in shown_ids:
+                continue
+            text = e.get("text", "")
+            category = e.get("category", "facts")
+            if category in {"arch_rules", "dev_rules", "moral_rules"} or len(text) > 300:
+                continue
+            rendered = f"- [недавнее: {category}] {text}"
+            if used_chars + len(rendered) > max_dynamic_chars:
+                continue
+            shown_ids.add(e.get("id"))
+            fact_lines.append(rendered)
+            used_chars += len(rendered)
+            fresh_added += 1
 
     if fact_lines:
         lines.append("\nДополнительные релевантные факты:")
