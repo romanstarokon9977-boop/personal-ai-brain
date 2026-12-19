@@ -51,3 +51,68 @@ class LocalContextRuntimeTests(unittest.TestCase):
         self.assertEqual(local.performance_metrics(data), {
             "prompt_tokens": 16, "completion_tokens": 3, "cached_tokens": 15,
             "prompt_per_second": 6.2, "predicted_per_second": 4.3})
+
+
+class CompactPublicProjectionTests(unittest.TestCase):
+    def _messages(self, query):
+        import moral_core
+        from memory.memory_core import LOCAL_PROFILE_PREFIX
+        return [
+            {"role": "system", "content": moral_core.BASE_SYSTEM_INSTRUCTION
+             + "\n\n" + moral_core.LOCAL_MORAL_INSTRUCTIONS},
+            {"role": "system", "name": "memory", "content": LOCAL_PROFILE_PREFIX
+             + "\nДополнительные релевантные факты:\n- [arch_rules] FULL ARCHITECTURE"},
+            {"role": "system", "name": "owner_moral_memory",
+             "content": moral_core.OWNER_MORAL_HEADER + "- FULL OWNER RULE"},
+            {"role": "system", "name": "chat_recall", "content": "OLD RECALL"},
+            {"role": "system", "name": "skill_guidance", "content": "KEEP SKILL"},
+            {"role": "user", "content": "Previous question"},
+            {"role": "assistant", "content": "Previous answer"},
+            {"role": "user", "content": query},
+        ], LOCAL_PROFILE_PREFIX
+
+    def test_exact_public_prefix_and_private_suffix_preserved(self):
+        import moral_core
+        original, profile = self._messages("Разработай архитектуру модуля")
+        projected, diag = local.compact_public_context(original, profile)
+        self.assertTrue(diag["applied"])
+        self.assertEqual(diag["history_omitted"], 0)
+        self.assertEqual(projected[0]["content"], moral_core.local_public_prefix())
+        self.assertIn("POCO F6", projected[1]["content"])
+        self.assertIn("FULL ARCHITECTURE", projected[1]["content"])
+        self.assertTrue(projected[2]["content"].endswith("- FULL OWNER RULE"))
+        self.assertEqual(projected[3:], original[3:])
+        self.assertTrue(original[1]["content"].startswith(profile))
+
+    def test_standalone_requests_drop_only_optional_history(self):
+        for query in ("Привет.", "Ответь одним словом: готов"):
+            with self.subTest(query=query):
+                original, profile = self._messages(query)
+                projected, diag = local.compact_public_context(original, profile)
+                self.assertEqual(diag["history_omitted"], 3)
+                self.assertEqual(projected[-1], original[-1])
+                self.assertIn("FULL ARCHITECTURE", projected[1]["content"])
+                self.assertIn("FULL OWNER RULE", projected[2]["content"])
+                self.assertEqual(projected[3], original[4])
+                self.assertEqual(len(original), 8)
+
+    def test_tool_or_custom_prompt_is_unchanged(self):
+        for kind in ("tool", "custom", "non_text"):
+            original, profile = self._messages("Привет")
+            if kind == "tool":
+                original[6] = {"role": "assistant", "content": "", "tool_calls": [{"id": "t"}]}
+            elif kind == "custom":
+                original[0]["content"] = "Custom instruction"
+            else:
+                original[6]["content"] = None
+            projected, diag = local.compact_public_context(original, profile)
+            self.assertEqual(projected, original)
+            self.assertFalse(diag["applied"])
+
+    def test_context_dependent_question_retains_history(self):
+        for query in ("Продолжай", "Привет, продолжи задачу", "Ответь одним словом: это правильно?",
+                      "Можно ли утверждать, что задача выполнена, если результат не проверен?"):
+            original, profile = self._messages(query)
+            projected, diag = local.compact_public_context(original, profile)
+            self.assertEqual(diag["history_omitted"], 0)
+            self.assertEqual(projected[-4:], original[-4:])
