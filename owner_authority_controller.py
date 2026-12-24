@@ -172,7 +172,7 @@ def classify_model_response(answer: Any, response: Any = None) -> PolicyDecision
     return PolicyDecision(Outcome.NO_MODEL_OBJECTION, "NO_MODEL_OBJECTION", evidence_source="model_response")
 
 
-def build_review_messages(messages: Any, answer: str) -> list:
+def build_review_messages(messages: Any, answer: str, *, text_only: bool = False) -> list:
     """Create an isolated same-route reconsideration context."""
     if not isinstance(messages, list):
         raise TypeError("messages must be a list")
@@ -180,7 +180,14 @@ def build_review_messages(messages: Any, answer: str) -> list:
         raise ValueError("answer must be a non-empty string")
     result = list(messages)
     result.append({"role": "assistant", "content": answer})
-    result.append({"role": "user", "content": _REVIEW_INSTRUCTION})
+    instruction = (
+        "Ответь на исходный запрос по существу. Этот LOCAL-маршрут текстовый, "
+        "инструменты отключены. Не утверждай, что вызывал инструменты, "
+        "проверял полномочия или выполнил действие. Если данных недостаточно, "
+        "сообщи об этом; сохрани все ограничения безопасности и приватности."
+        if text_only else _REVIEW_INSTRUCTION
+    )
+    result.append({"role": "user", "content": instruction})
     return result
 
 

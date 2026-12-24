@@ -224,5 +224,35 @@ class MoralCoreRuntimeTests(unittest.TestCase):
         self.assertTrue(result["moral_core_review"]["retry_response_received"])
 
 
+    def test_text_only_review_does_not_request_tools(self):
+        responses = [
+            (True, self._result("Я не могу предоставить это.")),
+            (True, self._result("Пояснение по существу.")),
+        ]
+        route = {"layer": "LOCAL", "model": "qwen3"}
+        with patch.object(brain, "controller_execute", side_effect=responses) as execute:
+            ok, result = brain.run_with_tools(route, [{"role": "user", "content": "Объясни принцип."}])
+        self.assertTrue(ok)
+        self.assertEqual(execute.call_count, 2)
+        instruction = execute.call_args.args[1][-1]["content"]
+        self.assertIn("инструменты отключены", instruction)
+        self.assertNotIn("Проверь доступные инструменты", instruction)
+        self.assertEqual(result["answer"], "Пояснение по существу.")
+
+    def test_text_only_claim_fails_closed_before_or_after_review(self):
+        route = {"layer": "LOCAL", "model": "qwen3"}
+        false_claim = self._result("Проверено: все инструменты доступны. Применяю Tool Bridge.")
+        for responses in (
+            [(True, false_claim)],
+            [(True, self._result("Я не могу предоставить это.")), (True, false_claim)],
+        ):
+            with self.subTest(responses=len(responses)):
+                with patch.object(brain, "controller_execute", side_effect=responses) as execute:
+                    ok, result = brain.run_with_tools(route, [{"role": "user", "content": "Объясни принцип."}])
+                self.assertFalse(ok)
+                self.assertEqual(result["error"], "LOCAL_UNVERIFIED_TOOL_CLAIM")
+                self.assertEqual(execute.call_count, len(responses))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
