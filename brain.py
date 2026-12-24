@@ -76,6 +76,8 @@ import mcp_bridge
 import tool_registry
 import context_manager
 import local_context_runtime
+import architecture_recall
+from memory.memory_core import read_architecture_records, MemoryReadError
 import local_kv_cache
 import privacy_policy
 from providers import CallableProviderAdapter, ProviderCapabilities, ProviderRegistry, normalize_error_code
@@ -3858,6 +3860,8 @@ def main():
     print()
 
     last_memory_entry_id = None
+    # Private, immediate-turn snapshot only; never persisted or routed externally.
+    _previous_architecture = None
 
     while True:
 
@@ -3932,6 +3936,35 @@ def main():
 
         # Direct terminal input only; preserve original question and all
         # existing handlers, permissions and routing for unmatched input.
+        _principle_number = architecture_recall.principle_reference(question)
+        if _previous_architecture is not None and _principle_number is not None:
+            _passage = architecture_recall.resolve_principle(_previous_architecture, _principle_number)
+            _previous_architecture = None
+            if _passage is None:
+                print("Не удалось однозначно найти этот принцип в предыдущем ответе. Укажи его текст или снова запроси список.")
+                continue
+            print("Источник (точный фрагмент постоянной памяти):\n" + _passage)
+            _explain_route = None
+            if state.get("model_lock_type") == "MANUAL" and state.get("model_lock_layer") == "LOCAL":
+                _explain_route = {"layer": "LOCAL", "model": state.get("model_lock")}
+            try:
+                _explanation = architecture_recall.explain_local(_passage, _explain_route, controller_execute)
+            except Exception:
+                _explanation = None
+            if _explanation:
+                print("\nПояснение локальной модели (интерпретация, не новое правило):\n" + _explanation)
+            else:
+                print("\nПояснение не получено. Точный источник показан; внешний провайдер не вызывался.")
+            continue
+        _previous_architecture = None
+        if architecture_recall.architecture_read_request(question):
+            try:
+                _previous_architecture = read_architecture_records()
+                print(architecture_recall.format_records(_previous_architecture))
+            except MemoryReadError:
+                _previous_architecture = ()
+                print("⚠ Не удалось прочитать архитектурную память. Данные не изменены.")
+            continue
         if moral_principles_read_request(question):
             _owner_moral = moral_core.owner_moral_context(_load_raw())
             if _owner_moral is None:
@@ -5008,6 +5041,9 @@ def main():
             if _status_pilot_turn:
                 print(_local_status_failure_message(result))
                 continue  # Preserve the manual model lock; no fallback.
+            if layer == "LOCAL" and error == "LOCAL_UNVERIFIED_TOOL_CLAIM":
+                print("⚠ Ответ отклонён: модель заявила о неподтверждённой проверке или использовании инструментов. В этом режиме инструменты не вызывались.")
+                continue
             if layer == "LOCAL" and state.get("model_lock_type") == "MANUAL":
                 print(f"⚠ Локальный запрос не выполнен: {error}. Выбранная модель сохранена.")
                 continue
@@ -5880,7 +5916,9 @@ def _owner_authority_review_response(route, messages, model_result, tools=None):
         "retry_outcome": "NOT_COMPLETED",
     }
     logging.info("[OWNER_AUTHORITY] unsupported model refusal/deflection; one same-route reconsideration")
-    retry_messages = owner_authority_controller.build_review_messages(messages, answer)
+    retry_messages = owner_authority_controller.build_review_messages(
+        messages, answer, text_only=(route.get("layer") == "LOCAL" and not tools)
+    )
     retry_ok, retry_result = controller_execute(route, retry_messages, tools=tools)
     has_retry_response = (
         retry_ok and isinstance(retry_result, dict)
@@ -7174,9 +7212,13 @@ def run_with_tools(route, messages, _executed_calls=None, _denied_tools=None, _t
         logging.info("[TOOL_BRIDGE] LOCAL mode → tools disabled, direct answer (no CM)")
         local_ok, local_result = controller_execute(route, working_messages, tools=None)
         if local_ok:
+            if architecture_recall.unverified_local_tool_claim(local_result):
+                return False, {"error": "LOCAL_UNVERIFIED_TOOL_CLAIM", "model": route.get("model")}
             local_result, review_meta, _ = _moral_core_review_response(
                 route, working_messages, local_result, tools=None
             )
+            if architecture_recall.unverified_local_tool_claim(local_result):
+                return False, {"error": "LOCAL_UNVERIFIED_TOOL_CLAIM", "model": route.get("model")}
             if review_meta:
                 local_result = dict(local_result)
                 local_result["moral_core_review"] = review_meta
@@ -8094,7 +8136,7 @@ def _execute_with_fallback_impl(task, initial_route, messages, max_attempts=3):
         if initial_layer == "LOCAL" and (
             state.get("model_lock_type") == "MANUAL"
             or _err_type == "TIMEOUT"
-            or result.get("error") == "LOCAL_CONTEXT_BUDGET_EXCEEDED"
+            or result.get("error") in {"LOCAL_CONTEXT_BUDGET_EXCEEDED", "LOCAL_UNVERIFIED_TOOL_CLAIM"}
         ):
             print("\n⚠ Локальный запрос не завершён. Повтор не выполняется; выбор модели сохранён.")
             return False, result

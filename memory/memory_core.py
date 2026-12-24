@@ -372,6 +372,28 @@ def show_memory():
     return "\n".join(lines).strip()
 
 
+def read_architecture_records():
+    """Read full active arch_rules without initializing, migrating or writing."""
+    try:
+        with open(MEMORY_FILE, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError) as error:
+        raise MemoryReadError("MEMORY_READ_FAILED") from error
+    if (not isinstance(data, dict) or data.get("version") != 2
+            or not isinstance(data.get("entries"), list)
+            or any(not isinstance(item, dict) for item in data["entries"])):
+        raise MemoryReadError("MEMORY_INVALID_ENTRIES")
+    records = []
+    for entry in active_entries(data["entries"]):
+        if entry.get("category") != "arch_rules":
+            continue
+        text = entry.get("text")
+        if not isinstance(text, str) or not text.strip():
+            raise MemoryReadError("MEMORY_INVALID_ARCH_RULE")
+        records.append(text)
+    return tuple(records)
+
+
 def show_all_memory():
     """Полный список всех записей."""
     data = _load_raw()
