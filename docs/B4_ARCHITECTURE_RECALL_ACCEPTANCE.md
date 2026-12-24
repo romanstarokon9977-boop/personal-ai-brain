@@ -8,7 +8,9 @@ The direct terminal list request reads all active arch_rules records without
 a model, migration, writes, ranking, or truncation. It labels records rather
 than claiming each is an individually approved principle. An immediately
 following bounded numbered reference uses only the transient read snapshot.
-Ambiguous or missing numbers fail closed. A manual LOCAL lock may explain
+Exact duplicate extracted passages count as one match; differing passages
+or missing numbers fail closed. This affects transient resolution only, never
+the stored records or complete list. A manual LOCAL lock may explain
 the exact passage with one isolated dispatch; otherwise the source alone is
 shown. No result is copied into persisted chat or a remote route. The local
 interpretation is not proof of compliance. Other follow-ups retain ordinary

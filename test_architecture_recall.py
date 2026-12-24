@@ -59,6 +59,21 @@ class ArchitectureRecallTests(unittest.TestCase):
         self.assertIsNone(recall.resolve_principle((), 2))
         self.assertEqual(recall.resolve_principle(("A", "B"), 2), "B")
 
+    def test_identical_numbered_passages_in_overlapping_records(self):
+        short = "Heading\n1. A\n2. Same passage\n\n3. C\nConclusion"
+        full = short + "\nAdditional conclusion text"
+        records = ("Unnumbered rule", short, full)
+        original = tuple(records)
+        self.assertEqual(recall.resolve_principle(records, 2), "2. Same passage")
+        self.assertEqual(records, original)
+        self.assertIn(full, recall.format_records(records))
+
+    def test_identical_passages_do_not_hide_conflicting_variants(self):
+        first = "1. A\n2. Same passage\n3. C"
+        different = "1. A\n2. Different passage\n3. C"
+        self.assertIsNone(recall.resolve_principle((first, first, different), 2))
+        self.assertIsNone(recall.resolve_principle((first, first), 4))
+
     def test_explanation_no_external_route(self):
         execute = Mock(return_value=(True, {"answer": "Explanation"}))
         for layer in ("API", "GEMINI", None):
