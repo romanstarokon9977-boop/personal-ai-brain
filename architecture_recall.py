@@ -53,7 +53,8 @@ def resolve_principle(records, number):
     """Resolve an unambiguous numbered passage, never invent a missing one.
 
     Numbered source passages take precedence over record positions. When
-    multiple records contain the same number, do not guess.
+    multiple records contain the same number, collapse only identical extracted
+    passages. Different passages remain ambiguous.
     """
     if not records or type(number) is not int or number < 1:
         return None
@@ -68,7 +69,8 @@ def resolve_principle(records, number):
                 end = matches[index + 1].start() if index + 1 < len(matches) else len(record)
                 candidates.append(record[match.start():end].strip())
     if has_numbering:
-        return candidates[0] if len(candidates) == 1 else None
+        distinct = list(dict.fromkeys(candidates))
+        return distinct[0] if len(distinct) == 1 else None
     return records[number - 1] if number <= len(records) else None
 
 
