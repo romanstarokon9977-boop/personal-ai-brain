@@ -76,7 +76,9 @@ def local_url(url):
 
 def _same_executable(executable, expected):
     try:
-        return bool(expected) and os.path.realpath(os.fsdecode(executable)) == os.path.realpath(expected)
+        path = os.fsdecode(executable)
+        resolved = path if os.path.isabs(path) else shutil.which(path)
+        return bool(expected and resolved) and os.path.realpath(resolved) == os.path.realpath(expected)
     except (TypeError, ValueError, OSError):
         return False
 
