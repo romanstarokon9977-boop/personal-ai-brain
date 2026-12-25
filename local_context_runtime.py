@@ -89,17 +89,31 @@ def compact_public_context(messages, profile_prefix):
         projected.append({**msg, "content": content} if content != msg["content"] else msg)
 
     omitted = 0
-    if (projected[-1]["role"] == "user"
-            and len(projected[-1]["content"]) <= 100
-            and "\n" not in projected[-1]["content"]
-            and _STANDALONE.fullmatch(projected[-1]["content"].strip())):
-        # Only optional history, never the current request or system rules.
-        reduced = [m for m in projected[:-1] if m["role"] == "system"
+    # Owner moral context can be attached after the current user message.
+    # Inspect the last dialogue message, not the last list element.
+    current = next((m for m in reversed(projected) if m["role"] != "system"), None)
+    if (current is not None and current["role"] == "user"
+            and len(current["content"]) <= 100
+            and "\n" not in current["content"]
+            and _STANDALONE.fullmatch(current["content"].strip())):
+        # Preserve system blocks on both sides of the current request.
+        reduced = [m for m in projected if m["role"] == "system"
                    and m.get("name") not in {"chat_recall", "history_summary"}]
-        reduced.append(projected[-1])
+        reduced.append(current)
         omitted = len(projected) - len(reduced)
         projected = reduced
     return projected, {"applied": True, "history_omitted": omitted}
+
+
+def discard_failed_user_turn(messages, current_turn):
+    """Remove only the unsuccessful in-memory turn, never matching older text.
+
+    The UI may show a failed request, but a later model dispatch must not
+    interpret it as an unanswered part of the next request.
+    """
+    if current_turn.get("role") != "user":
+        return
+    messages[:] = [m for m in messages if m is not current_turn]
 
 
 def count_prompt_tokens(service, messages):
