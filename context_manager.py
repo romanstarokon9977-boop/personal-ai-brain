@@ -1506,7 +1506,7 @@ def compact_local_pilot_context(messages: list[dict]) -> list[dict]:
 
 
 def fit_local_dispatch_budget(messages, *, budget_chars=0, tools=None):
-    """Drop only optional dialogue/recall; never truncate protected instructions.
+    """Drop optional history/recall; keep the latest complete exchange and protected rules.
 
     Return the remaining messages and explicit fit status. This is a character
     budget, not a guarantee of token count or inference latency. Preserve
@@ -1522,9 +1522,20 @@ def fit_local_dispatch_budget(messages, *, budget_chars=0, tools=None):
     ):
         latest_user = max((i for i, m in enumerate(projected) if m.get("role") == "user"), default=-1)
         if latest_user == len(projected) - 1 and latest_user >= 0:
+            # Keep the last completed user/assistant exchange as well as the
+            # current user. Standalone Qwen3 turns are already projected before
+            # this stage. Do not silently remove a dependent turn's antecedent.
+            dialogue = [i for i, m in enumerate(projected)
+                        if m.get("role") != "system"]
+            required = {latest_user}
+            if len(dialogue) >= 3:
+                previous_user, previous_answer = dialogue[-3:-1]
+                if (projected[previous_user].get("role") == "user"
+                        and projected[previous_answer].get("role") == "assistant"):
+                    required.update((previous_user, previous_answer))
             projected = [
                 m for i, m in enumerate(projected)
-                if i == latest_user or (
+                if i in required or (
                     m.get("role") == "system"
                     and m.get("name") not in {"chat_recall", "history_summary"}
                 )
