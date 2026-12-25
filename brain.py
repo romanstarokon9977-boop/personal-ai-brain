@@ -3673,8 +3673,11 @@ def handle_offline_command(action):
         if not API_KEY:
             print("OFFLINE сохранён: для ONLINE сначала настрой OPENROUTER_API_KEY и перезапусти Brain.")
             return {"ok": False, "error": "OPENROUTER_API_KEY_MISSING"}
+        was_offline = offline_mode.is_enabled()
         offline_mode.disable()
         state.pop("cloud_sensitive_consent_until", None)
+        if was_offline:
+            mcp_bridge.mcp_start()
         print("ONLINE: внешние маршруты снова доступны; текущая модель не переключена.")
         return {"ok": True, "enabled": False}
     if action != "on":
