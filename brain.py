@@ -40,6 +40,11 @@ import importlib.util
 import time
 from contextvars import ContextVar
 import json
+import offline_mode
+
+# Install the offline guard before other Brain modules are imported.
+if __name__ == "__main__" and "--offline" in sys.argv[1:]:
+    offline_mode.enable()
 
 # Establish the private Termux data boundary before importing modules that
 # bind persistent-store paths. Migration is idempotent and fails closed.
@@ -204,7 +209,7 @@ API_KEY = os.environ.get(
     ""
 ).strip()
 
-if not API_KEY:
+if not API_KEY and not offline_mode.is_enabled():
 
     print()
     print("=" * 64)
@@ -519,6 +524,8 @@ def get_models_api():
     Используем requests.
     """
 
+    if offline_mode.is_enabled():
+        return None
     url = BASE_URL + "/models"
 
     try:
@@ -558,6 +565,8 @@ def get_free_models(force_refresh=False):
 
     global FREE_MODELS_CACHE
 
+    if offline_mode.is_enabled():
+        return []
     if FREE_MODELS_CACHE and not force_refresh:
 
         return FREE_MODELS_CACHE
@@ -1239,6 +1248,8 @@ def _format_execution_model_error(result):
 
 def ask_gemini_model(model_id, messages, tools=None, max_tokens=None):
     """Запрос к Gemini API напрямую через OpenAI-совместимый эндпоинт."""
+    if offline_mode.is_enabled():
+        return False, {"error": "OFFLINE_REMOTE_BLOCKED"}
     if not GEMINI_API_KEY:
         return False, {"error": "GEMINI_API_KEY не установлен"}
 
@@ -1403,6 +1414,8 @@ def ask_model(
     max_tokens=None
 ):
 
+    if offline_mode.is_enabled():
+        return False, {"error": "OFFLINE_REMOTE_BLOCKED"}
     url = (
         BASE_URL
         + "/chat/completions"
@@ -1892,6 +1905,9 @@ def show_models():
 
 def _show_models_impl():
 
+    if offline_mode.is_enabled():
+        print("OFFLINE: список облачных моделей недоступен.")
+        return
     models = get_free_models(force_refresh=True)
 
     print()
@@ -2070,6 +2086,7 @@ def show_status():
         or _active_model_raw.split("/")[-1].replace(":free", "")
     )
     _selected = state.get("model_lock")
+    print(f"Сетевой режим  : {'OFFLINE' if offline_mode.is_enabled() else 'ONLINE'}")
     print(f"Режим выбора   : {state.get('controller_mode', 'AUTO')}")
     print(f"Выбранная модель: {_status_model_names.get(_selected, _selected) or 'автовыбор'}")
     print(f"Слой выбора    : {state.get('model_lock_layer') or 'не выбран'}")
@@ -2109,6 +2126,9 @@ def show_status():
 def handle_cloud_consent_command(command):
     """Grant or revoke one short-lived consent for current user personal data."""
     if command == "облако разрешить личные данные один раз":
+        if offline_mode.is_enabled():
+            print("OFFLINE: согласие на облачный запрос недоступно.")
+            return {"ok": False, "error": "OFFLINE_REMOTE_BLOCKED"}
         state["cloud_sensitive_consent_until"] = time.monotonic() + 120
         print("\nОдноразовое согласие выдано на 120 секунд до первого внешнего личного запроса.")
         print("Согласие не распространяется на память, историю чатов, навыки и секреты.")
@@ -3641,11 +3661,49 @@ def _build_private_context_messages(layer, question, active_chat_domain, active_
     return private_messages
 
 
+def handle_offline_command(action):
+    """Direct terminal control; never a tool-call or model-output action."""
+    if action == "status":
+        info = offline_mode.status()
+        print("Сетевой режим: " + ("OFFLINE" if info["enabled"] else "ONLINE"))
+        print(f"Заблокировано операций: {info['blocked_operations']}")
+        print("Граница защиты: приложение Brain, не системный firewall Android.")
+        return info
+    if action == "off":
+        if not API_KEY:
+            print("OFFLINE сохранён: для ONLINE сначала настрой OPENROUTER_API_KEY и перезапусти Brain.")
+            return {"ok": False, "error": "OPENROUTER_API_KEY_MISSING"}
+        offline_mode.disable()
+        state.pop("cloud_sensitive_consent_until", None)
+        print("ONLINE: внешние маршруты снова доступны; текущая модель не переключена.")
+        return {"ok": True, "enabled": False}
+    if action != "on":
+        return {"ok": False, "error": "UNKNOWN_OFFLINE_COMMAND"}
+    offline_mode.enable()
+    state.pop("cloud_sensitive_consent_until", None)
+    controller_unlock()
+    controller_set_local_enabled(True)
+    mcp_bridge.mcp_stop()
+    if MOBILE_DASHBOARD_HANDLE is not None:
+        handle_mobile_dashboard_stop_command()
+    print("OFFLINE: внешние маршруты заблокированы; выбираю Qwen3.")
+    if not start_local_server("qwen3"):
+        print("Qwen3 недоступна. OFFLINE сохранён; облачного резерва нет.")
+        return {"ok": False, "error": "LOCAL_SERVER_START_FAILED", "enabled": True}
+    controller_lock_manual("qwen3", "LOCAL")
+    print("Qwen3 активна. OFFLINE включён.")
+    return {"ok": True, "enabled": True}
+
+
 def main():
     # Безопасная проверка обновлений до запуска сервисов и загрузки пользовательских данных.
     try:
-        import brain_auto_update
-        _update_result = brain_auto_update.apply_update_if_safe()
+        if offline_mode.is_enabled():
+            _update_result = {}
+            print("OFFLINE: автообновление GitHub пропущено.")
+        else:
+            import brain_auto_update
+            _update_result = brain_auto_update.apply_update_if_safe()
     except Exception as _update_error:
         # Сбой обновления не должен блокировать запуск основной системы.
         print(f"⚠️ Проверка обновлений пропущена: {_update_error}")
@@ -3715,8 +3773,11 @@ def main():
         print("⛔ Проверка восстановления не пройдена. Brain остановлен.")
         return
 
-    # Запуск MCP filesystem server
-    mcp_bridge.mcp_start()
+    # OFFLINE does not launch the optional external Node runtime.
+    if offline_mode.is_enabled():
+        print("OFFLINE: внешний процесс MCP не запущен; локальные native-функции доступны.")
+    else:
+        mcp_bridge.mcp_start()
 
 
     # Инициализация долговременной памяти
@@ -3791,71 +3852,75 @@ def main():
     # WARMUP — прогрев модели перед началом работы
     # --------------------------------------------------------
 
-    print()
-    print("⏳ Прогрев модели...")
-
-    warmup_messages = [
-        {"role": "system", "content": "Ты — помощник. Ответь коротко."},
-        {"role": "user", "content": "Привет"}
-    ]
-
-    warmup_success = False
-    last_warmup_error = None
-    warmup_route = controller_route("general")
-
-    if not warmup_route:
-        print("⏳ Подбираю доступный AI...")
-        print("⚠️ Сейчас нет свободного AI. Попробуйте ещё раз через несколько минут.")
+    if offline_mode.is_enabled():
+        print("OFFLINE: облачный прогрев пропущен.")
+        handle_offline_command("on")
     else:
-        warmup_model = warmup_route.get("model", PRIMARY_MODEL)
+        print()
+        print("⏳ Прогрев модели...")
 
-        for warmup_attempt in range(1, 4):
-            try:
-                ok, warmup_result = ask_warmup_model(
-                    warmup_route,
-                    warmup_messages,
-                )
+        warmup_messages = [
+            {"role": "system", "content": "Ты — помощник. Ответь коротко."},
+            {"role": "user", "content": "Привет"}
+        ]
 
-                if ok:
-                    warmup_success = True
-                    break
+        warmup_success = False
+        last_warmup_error = None
+        warmup_route = controller_route("general")
 
-                error = warmup_result.get("error", "")
-                last_warmup_error = error
-                if error in ("WARMUP_SKIPPED_NON_FREE_MODEL",) or error.startswith(
-                    "WARMUP_UNSUPPORTED_LAYER:"
-                ):
-                    # Детерминированный отказ: повторять запрос не нужно.
-                    break
-                if error == "429":
-                    # Эта модель в лимите, пробуем следующую
-                    warmup_route = controller_route("general")
-                    if not warmup_route:
-                        break
-                    warmup_model = warmup_route.get("model", PRIMARY_MODEL)
-                    continue
-
-            except Exception:
-                pass
-
-            time.sleep(1 + warmup_attempt)
-
-        if warmup_success:
-            print(f"✅ Модель готова к работе ({warmup_model.split('/')[-1]})")
-        elif last_warmup_error == "WARMUP_SKIPPED_NON_FREE_MODEL":
-            print(
-                f"⏭ Прогрев пропущен: {warmup_model} не подтверждена как бесплатная; "
-                "платный запрос не отправлялся."
-            )
-        elif last_warmup_error and last_warmup_error != "429":
-            warmup_layer = warmup_route.get("layer", "API")
-            print(
-                f"⚠ Ошибка прогрева [{warmup_layer}:{warmup_model}]: "
-                f"{last_warmup_error}"
-            )
-        else:
+        if not warmup_route:
             print("⏳ Подбираю доступный AI...")
             print("⚠️ Сейчас нет свободного AI. Попробуйте ещё раз через несколько минут.")
+        else:
+            warmup_model = warmup_route.get("model", PRIMARY_MODEL)
+
+            for warmup_attempt in range(1, 4):
+                try:
+                    ok, warmup_result = ask_warmup_model(
+                        warmup_route,
+                        warmup_messages,
+                    )
+
+                    if ok:
+                        warmup_success = True
+                        break
+
+                    error = warmup_result.get("error", "")
+                    last_warmup_error = error
+                    if error in ("WARMUP_SKIPPED_NON_FREE_MODEL",) or error.startswith(
+                        "WARMUP_UNSUPPORTED_LAYER:"
+                    ):
+                        # Детерминированный отказ: повторять запрос не нужно.
+                        break
+                    if error == "429":
+                        # Эта модель в лимите, пробуем следующую
+                        warmup_route = controller_route("general")
+                        if not warmup_route:
+                            break
+                        warmup_model = warmup_route.get("model", PRIMARY_MODEL)
+                        continue
+
+                except Exception:
+                    pass
+
+                time.sleep(1 + warmup_attempt)
+
+            if warmup_success:
+                print(f"✅ Модель готова к работе ({warmup_model.split('/')[-1]})")
+            elif last_warmup_error == "WARMUP_SKIPPED_NON_FREE_MODEL":
+                print(
+                    f"⏭ Прогрев пропущен: {warmup_model} не подтверждена как бесплатная; "
+                    "платный запрос не отправлялся."
+                )
+            elif last_warmup_error and last_warmup_error != "429":
+                warmup_layer = warmup_route.get("layer", "API")
+                print(
+                    f"⚠ Ошибка прогрева [{warmup_layer}:{warmup_model}]: "
+                    f"{last_warmup_error}"
+                )
+            else:
+                print("⏳ Подбираю доступный AI...")
+                print("⚠️ Сейчас нет свободного AI. Попробуйте ещё раз через несколько минут.")
 
     print()
 
@@ -3933,6 +3998,14 @@ def main():
             question = _text
             command = question.lower()
 
+
+        _offline_action = offline_mode.command_intent(question)
+        if _offline_action is not None:
+            handle_offline_command(_offline_action)
+            continue
+        if offline_mode.is_enabled() and command in {"voice", "голос", "панель web", "dashboard web"}:
+            print("OFFLINE: этот внешний или необязательный сервис недоступен.")
+            continue
 
         # Direct terminal input only; preserve original question and all
         # existing handlers, permissions and routing for unmatched input.
@@ -5823,6 +5896,11 @@ def controller_find_local(alias):
 
 
 def controller_route(task):
+    if offline_mode.is_enabled():
+        model = state.get("model_lock")
+        if state.get("model_lock_layer") == "LOCAL" and model in LOCAL_MODEL_SERVICES:
+            return {"model": model, "layer": "LOCAL", "lock_type": state.get("model_lock_type"), "locked": True}
+        return None
     locked_model = state.get("model_lock")
     locked_layer = state.get("model_lock_layer")
 
@@ -6074,6 +6152,8 @@ def controller_execute(route, messages, tools=None):
         return False, {
             "error": "INVALID_CONTROLLER_ROUTE",
         }
+    if offline_mode.is_enabled() and layer != "LOCAL":
+        return False, {"error": "OFFLINE_REMOTE_BLOCKED"}
 
     # Re-attach session mode at the final dispatch boundary. This survives
     # chat switching and history clearing.
@@ -6384,6 +6464,8 @@ def controller_switch(model_name, *, exact_cloud=False):
             "LOCAL",
         )
 
+    if offline_mode.is_enabled():
+        return {"error": "OFFLINE_REMOTE_BLOCKED", "model": model_name.strip()}
     free_models = get_free_models()
 
     free_ids = [
@@ -6433,6 +6515,8 @@ def controller_handle_model_command(command):
             return controller_status()
 
         if parts[1].lower() == "auto":
+            if offline_mode.is_enabled():
+                return {"error": "OFFLINE_REQUIRES_LOCAL_SELECTION"}
             stop_local_server()
             controller_unlock()
             return {
@@ -6457,6 +6541,8 @@ def controller_handle_model_command(command):
             }
 
         if action == "off":
+            if offline_mode.is_enabled():
+                return {"error": "OFFLINE_REQUIRES_LOCAL_SELECTION"}
             controller_set_local_enabled(False)
             return {
                 "local_enabled": False,
@@ -6570,6 +6656,7 @@ def get_tool_definitions():
     _enabled = [
         item for item in _tools
         if module_manager.is_enabled(item.get("function", {}).get("name", ""))
+        and offline_mode.tool_allowed(item.get("function", {}).get("name", ""))
     ]
     return mode_manager.filter_tool_definitions(_enabled, ACTIVE_MODE)
 
@@ -8561,6 +8648,8 @@ def tool_tts_speak(text: str) -> dict:
 
 
 def tool_execute(tool_name: str, params: dict) -> dict:
+    if not offline_mode.tool_allowed(tool_name):
+        return {"ok": False, "result": None, "error": "OFFLINE_TOOL_BLOCKED"}
     _mm_status = module_manager.get_status(tool_name)
     if _mm_status == "disabled":
         return {"ok": False, "result": None,
@@ -8930,6 +9019,8 @@ FILES_MAX_EDIT_CHARS = 20000
 
 
 def tool_web_fetch(url: str, max_chars: int = 15000) -> dict:
+    if offline_mode.is_enabled():
+        return {"ok": False, "result": None, "error": "OFFLINE_REMOTE_BLOCKED"}
     """Получает текстовое содержимое веб-страницы. Безопасность: только http/https, блокировка приватных IP."""
     import re as _re
     from urllib.parse import urlparse
