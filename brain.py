@@ -4841,10 +4841,11 @@ def main():
             )
         )
 
-        messages.append({
+        _current_user_turn = {
             "role": "user",
             "content": question
-        })
+        }
+        messages.append(_current_user_turn)
 
         # The bounded status request needs no history summarization.
         _status_pilot_turn = (_is_local_status_dialog(route, messages)
@@ -5019,6 +5020,10 @@ def main():
             answered = True
 
         else:
+            if layer == "LOCAL":
+                # Do not carry unanswered LOCAL requests into a later turn.
+                # This changes in-memory dialogue only, not stored chat or memory.
+                local_context_runtime.discard_failed_user_turn(messages, _current_user_turn)
             error = result.get(
                 "error",
                 "Неизвестная ошибка"
