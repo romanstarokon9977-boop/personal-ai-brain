@@ -150,7 +150,9 @@ def count_prompt_tokens(service, messages):
 
 def check_budget(service, messages, budget):
     window = budget["window"]
-    safe_tokens = min(MOBILE_PROMPT_LIMIT, int(window * 0.8))
+    # Only explicit, measured continuation may use a larger prompt budget.
+    prompt_limit = 2816 if budget.get("continuation") is True else MOBILE_PROMPT_LIMIT
+    safe_tokens = min(prompt_limit, int(window * 0.8))
     count = count_prompt_tokens(service, messages)
     measured = type(count) is int and count > 0
     return {
@@ -160,7 +162,8 @@ def check_budget(service, messages, budget):
         "template_margin": TEMPLATE_MARGIN,
         "context_chars": budget["context_chars"],
         "char_budget": budget["safe_budget"],
-        "fits": count + TEMPLATE_MARGIN <= safe_tokens if measured else bool(budget["char_fits"]),
+        "fits": (count + TEMPLATE_MARGIN <= safe_tokens if measured
+                 else bool(budget["char_fits"]) and budget.get("continuation") is not True),
     }
 
 
