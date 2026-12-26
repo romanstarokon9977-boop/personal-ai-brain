@@ -74,7 +74,7 @@ class OfflinePolicyTests(unittest.TestCase):
                 with conn:
                     conn.settimeout(3)
                     conn.recv(4096)
-                    conn.sendall(b"HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\nConnection: close\\r\\n\\r\\nok")
+                    conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
 
             worker = threading.Thread(target=serve, daemon=True)
             worker.start()
