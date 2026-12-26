@@ -59,6 +59,49 @@ class OfflinePolicyTests(unittest.TestCase):
         self.assertTrue(socket.getaddrinfo("127.0.0.1", 8085))
         self.assertTrue(offline_mode.status()["enabled"])
 
+    def test_real_loopback_http_remains_available(self):
+        import threading
+        # Allocate an ephemeral local listener without touching external DNS.
+        with socket.socket() as listener:
+            with patch.object(offline_mode, "LOCAL_PORTS", {0}):
+                listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+            listener.listen(1)
+            listener.settimeout(3)
+
+            def serve():
+                conn, _ = listener.accept()
+                with conn:
+                    conn.settimeout(3)
+                    conn.recv(4096)
+                    conn.sendall(b"HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\nConnection: close\\r\\n\\r\\nok")
+
+            worker = threading.Thread(target=serve, daemon=True)
+            worker.start()
+            try:
+                with patch.object(offline_mode, "LOCAL_PORTS", {port}):
+                    response = requests.get(f"http://127.0.0.1:{port}/health", timeout=3,
+                                            proxies={"http": "http://proxy.invalid:3128"})
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.text, "ok")
+            finally:
+                worker.join(4)
+            self.assertFalse(worker.is_alive())
+
+    def test_fixed_git_child_requires_no_network_environment(self):
+        import git_readonly
+        import shutil
+        git = shutil.which("git")
+        if not git:
+            self.skipTest("Git executable unavailable")
+        argv = ["git", "--no-pager", "--no-optional-locks", "-c",
+                "core.fsmonitor=false", "-C", os.path.realpath(git_readonly.REPO_ROOT),
+                *git_readonly.COMMANDS["status"]]
+        safe_env = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
+        self.assertTrue(offline_mode._allowed_child(git, argv, safe_env))
+        self.assertFalse(offline_mode._allowed_child(git, argv, {}))
+        self.assertFalse(offline_mode._allowed_child(git, argv + ["fetch"], safe_env))
+
     def test_unapproved_subprocess_is_blocked(self):
         with self.assertRaises(offline_mode.OfflineBlocked):
             subprocess.run([sys.executable, "-c", "pass"], check=True)
