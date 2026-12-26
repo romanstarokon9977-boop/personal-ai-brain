@@ -2862,6 +2862,7 @@ def show_statistics():
 # --------------------------------------------------------
 
 LOCAL_SERVER_PROCESSES = {}
+_LOCAL_RECOVERY_AT = {}
 MOBILE_DASHBOARD_HANDLE = None
 
 LOCAL_SERVER_CONFIGS = {
@@ -3096,6 +3097,31 @@ def start_local_server(name):
     except Exception as e:
         print(f"  ❌ {name}: ошибка запуска: {e}")
         return False
+
+
+def recover_dead_local_server(name, service):
+    """One bounded recovery of a previously owned, confirmed exited process.
+
+    Never kill a live/busy server or start an unknown service. Called before a
+    new dispatch, not as a replay of an interrupted inference.
+    """
+    if not local_context_runtime.managed_service(service, LOCAL_SERVER_CONFIGS.get(name)):
+        return False
+    proc = LOCAL_SERVER_PROCESSES.get(name)
+    if proc is None or proc.poll() is None:
+        return False
+    now = time.monotonic()
+    previous = _LOCAL_RECOVERY_AT.get(name)
+    if previous is not None and now - previous < 120:
+        return False
+    _LOCAL_RECOVERY_AT[name] = now
+    print("  [LOCAL_RECOVERY] owned_process_exited; restart_attempt=1")
+    try:
+        ready = start_local_server(name)
+    except Exception:
+        ready = False
+    print(f"  [LOCAL_RECOVERY] ready={bool(ready)}")
+    return bool(ready)
 
 
 def stop_local_server(name=None):
@@ -6295,7 +6321,7 @@ def controller_execute(route, messages, tools=None):
                 "model": model_id,
             }
 
-        if not check_local_health(service):
+        if not check_local_health(service) and not recover_dead_local_server(model_id, service):
             return False, {
                 "error": "LOCAL_SERVICE_UNAVAILABLE",
                 "model": model_id,
