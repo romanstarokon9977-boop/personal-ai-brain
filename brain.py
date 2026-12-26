@@ -82,6 +82,7 @@ import tool_registry
 import context_manager
 import local_context_runtime
 import local_generation_policy
+import local_continuation
 import architecture_recall
 from memory.memory_core import read_architecture_records, MemoryReadError
 import local_kv_cache
@@ -3725,6 +3726,31 @@ def handle_offline_command(action):
     return {"ok": True, "enabled": True}
 
 
+def handle_local_continuation(pending, chat_id):
+    """One direct, display-only continuation; never route to a cloud provider."""
+    if not local_continuation.route_matches(pending, chat_id, state):
+        print("Нет доступного незавершённого LOCAL-ответа в этом чате.")
+        return False
+    route = {"model": pending.model_id, "layer": "LOCAL"}
+    ok, result = controller_execute(route, pending.messages(), continuation=True)
+    if ok and architecture_recall.unverified_local_tool_claim(result):
+        ok, result = False, {"error": "LOCAL_UNVERIFIED_TOOL_CLAIM"}
+    log_decision(task="local_continuation", layer="LOCAL", model_id=pending.model_id,
+                 actual_model=result.get("model") if ok else None, ok=ok,
+                 elapsed=result.get("time", 0.0),
+                 error=None if ok else result.get("error"))
+    if ok:
+        print("Продолжение (отдельная генерация; в историю и память не записано):")
+        print(result["answer"])
+    else:
+        print("⚠ Продолжение не завершено: " + str(result.get("error", "LOCAL_CONTINUATION_FAILED")))
+        partial = result.get("local_partial_answer")
+        if partial and not architecture_recall.unverified_local_tool_claim({"answer": partial}):
+            print(partial)
+        print("Автоматического повтора нет. Можно задать новый, более конкретный запрос.")
+    return ok
+
+
 def main():
     # Безопасная проверка обновлений до запуска сервисов и загрузки пользовательских данных.
     try:
@@ -3957,6 +3983,7 @@ def main():
     last_memory_entry_id = None
     # Private, immediate-turn snapshot only; never persisted or routed externally.
     _previous_architecture = None
+    _pending_local_answer = None
 
     while True:
 
@@ -4028,6 +4055,17 @@ def main():
             question = _text
             command = question.lower()
 
+
+        if local_continuation.command_intent(question):
+            _previous_architecture = None
+            _resume_answer, _pending_local_answer = _pending_local_answer, None
+            try:
+                handle_local_continuation(_resume_answer, _active_chat_id)
+            finally:
+                _resume_answer = None
+            continue
+        # Any different accepted command or question invalidates the RAM snapshot.
+        _pending_local_answer = None
 
         _offline_action = offline_mode.command_intent(question)
         if _offline_action is not None:
@@ -4962,11 +5000,17 @@ def main():
         # CONTROLLER EXECUTE
         # ----------------------------------------------------
 
-        ok, result = execute_with_fallback(
-            task,
-            route,
-            messages
-        )
+        with local_continuation.capture_turn() as _resume_capture:
+            ok, result = execute_with_fallback(
+                task,
+                route,
+                messages
+            )
+        if not ok and layer == "LOCAL" and not _status_pilot_turn:
+            _pending_local_answer = local_continuation.bind_pending(
+                _resume_capture, _active_chat_id, model_id, question, result
+            )
+        _resume_capture.clear()
 
         # ----------------------------------------------------
         # РЕЗУЛЬТАТ
@@ -5153,6 +5197,8 @@ def main():
                 print("⚠ Достигнут лимит генерации. Ответ неполный, в историю и память не сохранён.")
                 if result.get("local_partial_answer"):
                     print(result["local_partial_answer"])
+                if _pending_local_answer is not None:
+                    print("Следующей командой можно один раз продолжить: " + local_continuation.COMMAND)
                 continue
             if layer == "LOCAL" and error == "LOCAL_UNVERIFIED_TOOL_CLAIM":
                 print("⚠ Ответ отклонён: модель заявила о неподтверждённой проверке или использовании инструментов. В этом режиме инструменты не вызывались.")
@@ -5655,6 +5701,12 @@ def ask_local_model(service, messages, tools=None):
     # retained when this server build cannot provide a valid measurement.
     budget = service.get("_local_context_budget")
     preflight = None
+    continuation = bool(budget and budget.get("continuation") is True)
+    if continuation and (tools or not any(
+            local_context_runtime.managed_service(service, config)
+            for config in LOCAL_SERVER_CONFIGS.values())):
+        return False, {"error": "LOCAL_CONTINUATION_ROUTE_BLOCKED", "time": 0.0,
+                       "http_attempts": 0}
     if budget and not tools:
         preflight = local_context_runtime.check_budget(service, messages, budget)
         print(local_context_runtime.format_preflight(preflight))
@@ -5664,7 +5716,31 @@ def ask_local_model(service, messages, tools=None):
                            "local_context": preflight}
         payload["cache_prompt"] = True
 
-    generation = local_generation_policy.choose_policy(messages, preflight, budget["window"], tools=tools) if budget else None
+    generation = local_generation_policy.choose_policy(
+        messages, preflight, budget["window"], tools=tools, continuation=continuation
+    ) if budget else None
+    if continuation and generation is None:
+        return False, {"error": "LOCAL_CONTINUATION_BUDGET_UNAVAILABLE", "time": 0.0,
+                       "http_attempts": 0, "local_context": preflight}
+    hint = local_generation_policy.steering_hint(generation)
+    if hint is not None:
+        guided = local_context_runtime.stable_prefix(messages)
+        first_dialogue = next((i for i, item in enumerate(guided)
+                               if item.get("role") != "system"), len(guided))
+        guided.insert(first_dialogue, hint)
+        guided_preflight = local_context_runtime.check_budget(service, guided, budget)
+        guided_generation = local_generation_policy.choose_policy(
+            guided, guided_preflight, budget["window"], tools=tools, continuation=continuation
+        )
+        # Measure the exact guided template; never push an otherwise valid
+        # request over the prompt cap or silently use an unmeasured hint.
+        if guided_generation is not None and guided_generation["fits"]:
+            messages, preflight, generation = guided, guided_preflight, guided_generation
+            payload["messages"] = messages
+            print(local_context_runtime.format_preflight(preflight))
+            print("  [LOCAL_GUIDANCE] applied=True")
+        else:
+            print("  [LOCAL_GUIDANCE] applied=False")
     read_timeout = LOCAL_MODEL_RESPONSE_TIMEOUT
     if generation is not None:
         print(local_generation_policy.format_policy(generation))
@@ -5688,15 +5764,14 @@ def ask_local_model(service, messages, tools=None):
         try:
 
 
-            response = requests.post(
-                url,
-                headers={
-                    "Content-Type": "application/json",
-                    "Accept": "application/json",
-                },
-                json=payload,
-                timeout=read_timeout,
-            )
+            headers = {"Content-Type": "application/json", "Accept": "application/json"}
+            if continuation:
+                with requests.Session() as session:
+                    session.trust_env = False
+                    response = session.post(url, headers=headers, json=payload,
+                                            timeout=read_timeout, allow_redirects=False)
+            else:
+                response = requests.post(url, headers=headers, json=payload, timeout=read_timeout)
             break
         except requests.Timeout:
             last_error = "LOCAL_TIMEOUT"
@@ -5743,8 +5818,20 @@ def ask_local_model(service, messages, tools=None):
 
     if generation is not None and choices[0].get("finish_reason") == "length":
         # Do not treat an incomplete answer/plan as success or persist it as a fact.
+        performance = local_context_runtime.performance_metrics(data)
+        numeric_metrics = local_context_runtime.format_performance(performance)
+        print(numeric_metrics)
+        print(f"  [LOCAL_LIMIT] elapsed_s={elapsed:.2f}")
+        # Persist only allowlisted numeric diagnostics, not prompt or partial text.
+        try:
+            with open(BRAIN_LOG_FILE, "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} | LOCAL_LIMIT | "
+                        f"elapsed_s={elapsed:.2f} {numeric_metrics.strip()}\n")
+        except OSError:
+            pass
         return False, {"error": "LOCAL_GENERATION_LIMIT_REACHED", "time": elapsed,
                        "local_generation": generation, "http_attempts": attempt + 1,
+                       "local_context": preflight, "local_performance": performance,
                        "local_partial_answer": answer if isinstance(answer, str) else ""}
 
     if not answer and not tool_calls:
@@ -6192,7 +6279,7 @@ def _specialized_status_model_context(route, messages, tools):
     ]
 
 
-def controller_execute(route, messages, tools=None):
+def controller_execute(route, messages, tools=None, *, continuation=False):
     if not route:
         return False, {
             "error": "NO_MODEL_SELECTED",
@@ -6207,12 +6294,28 @@ def controller_execute(route, messages, tools=None):
         }
     if offline_mode.is_enabled() and layer != "LOCAL":
         return False, {"error": "OFFLINE_REMOTE_BLOCKED"}
+    if continuation and (layer != "LOCAL" or tools
+                         or state.get("model_lock_layer") != "LOCAL"
+                         or state.get("model_lock") != model_id):
+        return False, {"error": "LOCAL_CONTINUATION_ROUTE_BLOCKED"}
 
     # Re-attach session mode at the final dispatch boundary. This survives
     # chat switching and history clearing.
     # Final dispatch boundary covers chat, planner, analysis and execution calls.
     specialized_status = _specialized_status_model_context(route, messages, tools)
-    messages = _ensure_moral_core_message(messages)
+    # An earlier measured dispatch may already carry the exact compact Moral
+    # Core. Do not duplicate it when resuming that same private snapshot.
+    has_compact_core = continuation and any(
+        item.get("role") == "system" and (
+            (item.get("name") is None and item.get("content") in (
+                moral_core.local_public_prefix(),
+                moral_core.BASE_SYSTEM_INSTRUCTION + "\n\n" + moral_core.LOCAL_MORAL_INSTRUCTIONS,
+            ))
+            or (item.get("name") == "moral_core"
+                and item.get("content") == moral_core.LOCAL_MORAL_INSTRUCTIONS)
+        ) for item in messages
+    )
+    messages = list(messages) if has_compact_core else _ensure_moral_core_message(messages)
     # Owner memory is refreshed at dispatch, never projected onto remote routes.
     _moral_snapshot = _load_raw() if layer == "LOCAL" else None
     messages = moral_core.attach_owner_moral_context(messages, layer, _moral_snapshot)
@@ -6281,6 +6384,26 @@ def controller_execute(route, messages, tools=None):
         )
         if _projection["applied"]:
             print(f"  [LOCAL_PREFIX] history_omitted={_projection['history_omitted']}")
+    if continuation:
+        # The captured final context is already bounded and contains protected
+        # instructions. Refresh gates above, but never trim the partial answer.
+        # The larger continuation prompt is accepted only by real token count.
+        service = controller_resolve_local(model_id)
+        config = LOCAL_SERVER_CONFIGS.get(model_id, {})
+        if not local_context_runtime.managed_service(service, config):
+            return False, {"error": "LOCAL_CONTINUATION_ROUTE_BLOCKED"}
+        if not check_local_health(service):
+            return False, {"error": "LOCAL_SERVICE_UNAVAILABLE"}
+        local_messages = local_context_runtime.stable_prefix(messages)
+        service = {**service, "_local_context_budget": {
+            "window": config["ctx_size"], "char_fits": False,
+            "context_chars": sum(len(str(m.get("content", ""))) for m in local_messages),
+            "safe_budget": 0, "continuation": True,
+        }}
+        return PROVIDER_REGISTRY.execute(
+            "LOCAL", model_id, local_messages, tools=None, service=service
+        )
+
     # Context Manager: подготовка контекста перед отправкой модели
     try:
         prepared_messages, cm_diag = context_manager.prepare_context(messages, layer)
@@ -6381,6 +6504,12 @@ def controller_execute(route, messages, tools=None):
         ok, result = PROVIDER_REGISTRY.execute(
             "LOCAL", model_id, local_messages, tools=tools, service=service
         )
+
+        if not ok and not tools and local_context_runtime.managed_service(
+                service, LOCAL_SERVER_CONFIGS.get(model_id, {})):
+            if not architecture_recall.unverified_local_tool_claim(
+                    {"answer": result.get("local_partial_answer", "")}):
+                local_continuation.capture_failure(model_id, local_messages, result)
 
         _local_health = get_model_stats(model_id)
         if ok:
