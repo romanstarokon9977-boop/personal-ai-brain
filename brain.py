@@ -5819,8 +5819,16 @@ def ask_local_model(service, messages, tools=None):
     if generation is not None and choices[0].get("finish_reason") == "length":
         # Do not treat an incomplete answer/plan as success or persist it as a fact.
         performance = local_context_runtime.performance_metrics(data)
-        print(local_context_runtime.format_performance(performance))
+        numeric_metrics = local_context_runtime.format_performance(performance)
+        print(numeric_metrics)
         print(f"  [LOCAL_LIMIT] elapsed_s={elapsed:.2f}")
+        # Persist only allowlisted numeric diagnostics, not prompt or partial text.
+        try:
+            with open(BRAIN_LOG_FILE, "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} | LOCAL_LIMIT | "
+                        f"elapsed_s={elapsed:.2f} {numeric_metrics.strip()}\n")
+        except OSError:
+            pass
         return False, {"error": "LOCAL_GENERATION_LIMIT_REACHED", "time": elapsed,
                        "local_generation": generation, "http_attempts": attempt + 1,
                        "local_context": preflight, "local_performance": performance,
@@ -6299,10 +6307,10 @@ def controller_execute(route, messages, tools=None, *, continuation=False):
     # Core. Do not duplicate it when resuming that same private snapshot.
     has_compact_core = continuation and any(
         item.get("role") == "system" and (
-            (item.get("name") is None and item.get("content") in {
+            (item.get("name") is None and item.get("content") in (
                 moral_core.local_public_prefix(),
                 moral_core.BASE_SYSTEM_INSTRUCTION + "\n\n" + moral_core.LOCAL_MORAL_INSTRUCTIONS,
-            })
+            ))
             or (item.get("name") == "moral_core"
                 and item.get("content") == moral_core.LOCAL_MORAL_INSTRUCTIONS)
         ) for item in messages
