@@ -8281,6 +8281,7 @@ def _execute_with_fallback_impl(task, initial_route, messages, max_attempts=3):
         if initial_layer == "LOCAL" and (
             state.get("model_lock_type") == "MANUAL"
             or _err_type == "TIMEOUT"
+            or result.get("local_generation") is not None
             or result.get("error") in {"LOCAL_CONTEXT_BUDGET_EXCEEDED", "LOCAL_UNVERIFIED_TOOL_CLAIM", "LOCAL_GENERATION_LIMIT_REACHED"}
         ):
             print("\n⚠ Локальный запрос не завершён. Повтор не выполняется; выбор модели сохранён.")
