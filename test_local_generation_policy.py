@@ -101,5 +101,48 @@ class GenerationPolicyTests(unittest.TestCase):
         self.assertEqual(post.call_args.kwargs["timeout"], brain.LOCAL_MODEL_RESPONSE_TIMEOUT)
 
 
+class LocalRecoveryTests(unittest.TestCase):
+    def test_recovery_only_for_owned_exited_process_with_cooldown(self):
+        service = brain.LOCAL_MODEL_SERVICES["qwen3"]
+        proc = MagicMock()
+        proc.poll.return_value = 1
+        with patch.dict(brain.LOCAL_SERVER_PROCESSES, {"qwen3": proc}, clear=True), \
+                patch.dict(brain._LOCAL_RECOVERY_AT, {}, clear=True), \
+                patch.object(brain.time, "monotonic", side_effect=[100, 101, 221]), \
+                patch.object(brain, "start_local_server", return_value=True) as start:
+            self.assertTrue(brain.recover_dead_local_server("qwen3", service))
+            self.assertFalse(brain.recover_dead_local_server("qwen3", service))
+            self.assertTrue(brain.recover_dead_local_server("qwen3", service))
+            self.assertEqual(start.call_count, 2)
+
+    def test_no_recovery_for_live_unknown_or_unowned_process(self):
+        service = brain.LOCAL_MODEL_SERVICES["qwen3"]
+        proc = MagicMock()
+        proc.poll.return_value = None
+        with patch.dict(brain.LOCAL_SERVER_PROCESSES, {"qwen3": proc}, clear=True), \
+                patch.object(brain, "start_local_server") as start:
+            self.assertFalse(brain.recover_dead_local_server("qwen3", service))
+            proc.poll.return_value = 1
+            self.assertFalse(brain.recover_dead_local_server("qwen3", {**service, "url": "https://outside.invalid"}))
+            brain.LOCAL_SERVER_PROCESSES.clear()
+            self.assertFalse(brain.recover_dead_local_server("qwen3", service))
+            start.assert_not_called()
+
+    def test_adaptive_failure_does_not_route_again_even_with_auto_lock(self):
+        route = {"model": "qwen3", "layer": "LOCAL"}
+        result = {"error": "LOCAL_GENERATION_LIMIT_REACHED", "local_generation": {"max_tokens": 64}}
+        with patch.dict(brain.state, {"model_lock": "qwen3", "model_lock_type": "AUTO",
+                                     "model_lock_layer": "LOCAL"}, clear=False), \
+                patch.object(brain, "run_with_tools", return_value=(False, result)) as run, \
+                patch.object(brain, "controller_route") as router, \
+                patch.object(brain, "_local_git_multistep_operations", return_value=[]), \
+                patch.object(brain, "_is_local_status_dialog", return_value=False):
+            ok, actual = brain._execute_with_fallback_impl("general", route, messages("test"))
+            self.assertFalse(ok)
+            self.assertEqual(actual, result)
+            run.assert_called_once()
+            router.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
