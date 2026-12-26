@@ -23,7 +23,7 @@ _EXTENDED = re.compile(
 _STRUCTURED = re.compile(r"\b(?:json|код|скрипт|план|code|script|plan)\b", re.IGNORECASE)
 
 
-def choose_policy(messages, preflight, window, *, tools=None):
+def choose_policy(messages, preflight, window, *, tools=None, continuation=False):
     """Return a numeric output budget only when actual prompt size is known.
 
     Unknown/custom tool exchanges retain legacy behavior. Explicitly short
@@ -50,7 +50,9 @@ def choose_policy(messages, preflight, window, *, tools=None):
     system = "\n".join(m["content"] for m in messages if m.get("role") == "system")
     # Structured internal prompts can require more output than a short user turn.
     structured = bool(re.search(r"\bjson\b", system, re.IGNORECASE)) or bool(_STRUCTURED.search(text))
-    if structured:
+    if continuation:
+        tier, desired = "continuation", 1024
+    elif structured:
         tier, desired = "structured", 1536
     elif _ONE_WORD.fullmatch(text):
         tier, desired = "one_word", 32
@@ -72,6 +74,18 @@ def choose_policy(messages, preflight, window, *, tools=None):
     return {"fits": True, "tier": tier, "prompt_tokens": prompt,
             "max_tokens": limit, "read_timeout_s": timeout,
             "available_tokens": available}
+
+
+def steering_hint(policy):
+    """Guide longer answers without overriding explicit user format or owner rules."""
+    if not policy or not policy.get("fits") or policy["tier"] not in {
+            "standard", "extended", "structured", "continuation"}:
+        return None
+    target = max(16, int(policy["max_tokens"] * 0.7))
+    return {"role": "system", "name": "local_generation_guidance",
+            "content": (f"Aim for a complete answer within about {target} output tokens. "
+                        "Prioritize required content and requested format. "
+                        "Avoid repetition and unnecessary examples; finish before the limit.")}
 
 
 def format_policy(policy):
