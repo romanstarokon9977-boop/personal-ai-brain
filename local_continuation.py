@@ -36,7 +36,7 @@ def capture_turn():
         _CAPTURE.reset(token)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class PendingAnswer:
     chat_id: str | None
     model_id: str
@@ -66,10 +66,13 @@ def capture_failure(model_id, messages, result):
     partial = result.get("local_partial_answer")
     if not isinstance(partial, str) or not partial.strip() or len(partial) > MAX_PARTIAL_CHARS:
         return
-    if result.get("local_generation", {}).get("tier") not in {"standard", "extended", "structured"}:
+    generation = result.get("local_generation")
+    if not isinstance(generation, dict) or generation.get("tier") not in {"standard", "extended", "structured"}:
         return
     snapshot = []
     for item in messages:
+        if not isinstance(item, dict):
+            return
         role, content, name = item.get("role"), item.get("content"), item.get("name")
         if (role not in {"system", "assistant", "user"} or not isinstance(content, str)
                 or item.get("tool_calls") or "[РЕЗУЛЬТАТ ИНСТРУМЕНТА]" in content
