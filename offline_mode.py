@@ -83,7 +83,7 @@ def _same_executable(executable, expected):
         return False
 
 
-def _allowed_child(executable, argv):
+def _allowed_child(executable, argv, env=None):
     if not isinstance(argv, (tuple, list)) or not argv:
         return False
     argv = list(argv)
@@ -94,7 +94,12 @@ def _allowed_child(executable, argv):
         import git_readonly
         prefix = ["git", "--no-pager", "--no-optional-locks", "-c",
                   "core.fsmonitor=false", "-C", os.path.realpath(git_readonly.REPO_ROOT)]
-        return argv[:len(prefix)] == prefix and argv[len(prefix):] in list(git_readonly.COMMANDS.values())
+        # Even a read-only Git command can lazy-fetch objects in a partial clone.
+        return (argv[:len(prefix)] == prefix
+                and argv[len(prefix):] in list(git_readonly.COMMANDS.values())
+                and isinstance(env, dict)
+                and env.get("GIT_NO_LAZY_FETCH") == "1"
+                and env.get("GIT_ALLOW_PROTOCOL") == "")
     llama = os.path.expanduser("~/llama.cpp/build/bin/llama-server")
     if not _same_executable(executable, llama) or len(argv) % 2 != 1:
         return False
@@ -126,7 +131,7 @@ def _audit(event, args):
         if not _local_address(args[1]):
             _deny()
     elif event == "subprocess.Popen":
-        if not _allowed_child(args[0], args[1]):
+        if not _allowed_child(args[0], args[1], args[3]):
             _deny()
     elif event in {"os.system", "os.exec", "os.posix_spawn", "os.spawn",
                    "os.fork", "os.forkpty"}:
@@ -148,6 +153,17 @@ def enable():
             return original_send(session, request, **kwargs)
 
         sys.addaudithook(_audit)
+        # CPython may silently decline registration if an existing hook rejects it.
+        # Verify this hook using a synthetic audit event, without DNS/network I/O.
+        _enabled = True
+        try:
+            sys.audit("socket.getaddrinfo", "offline-probe.invalid", 0, 0, 0, 0)
+        except OfflineBlocked:
+            global _blocked
+            _blocked -= 1  # self-check is not a user operation
+        else:
+            _enabled = False
+            raise RuntimeError("OFFLINE_AUDIT_HOOK_UNAVAILABLE")
         requests.Session.send = guarded_send
         _installed = True
     _enabled = True
