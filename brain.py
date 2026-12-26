@@ -5702,6 +5702,11 @@ def ask_local_model(service, messages, tools=None):
     budget = service.get("_local_context_budget")
     preflight = None
     continuation = bool(budget and budget.get("continuation") is True)
+    if continuation and (tools or not any(
+            local_context_runtime.managed_service(service, config)
+            for config in LOCAL_SERVER_CONFIGS.values())):
+        return False, {"error": "LOCAL_CONTINUATION_ROUTE_BLOCKED", "time": 0.0,
+                       "http_attempts": 0}
     if budget and not tools:
         preflight = local_context_runtime.check_budget(service, messages, budget)
         print(local_context_runtime.format_preflight(preflight))
@@ -5719,7 +5724,10 @@ def ask_local_model(service, messages, tools=None):
                        "http_attempts": 0, "local_context": preflight}
     hint = local_generation_policy.steering_hint(generation)
     if hint is not None:
-        guided = local_context_runtime.stable_prefix([*messages, hint])
+        guided = local_context_runtime.stable_prefix(messages)
+        first_dialogue = next((i for i, item in enumerate(guided)
+                               if item.get("role") != "system"), len(guided))
+        guided.insert(first_dialogue, hint)
         guided_preflight = local_context_runtime.check_budget(service, guided, budget)
         guided_generation = local_generation_policy.choose_policy(
             guided, guided_preflight, budget["window"], tools=tools, continuation=continuation
@@ -6287,7 +6295,19 @@ def controller_execute(route, messages, tools=None, *, continuation=False):
     # chat switching and history clearing.
     # Final dispatch boundary covers chat, planner, analysis and execution calls.
     specialized_status = _specialized_status_model_context(route, messages, tools)
-    messages = _ensure_moral_core_message(messages)
+    # An earlier measured dispatch may already carry the exact compact Moral
+    # Core. Do not duplicate it when resuming that same private snapshot.
+    has_compact_core = continuation and any(
+        item.get("role") == "system" and (
+            (item.get("name") is None and item.get("content") in {
+                moral_core.local_public_prefix(),
+                moral_core.BASE_SYSTEM_INSTRUCTION + "\n\n" + moral_core.LOCAL_MORAL_INSTRUCTIONS,
+            })
+            or (item.get("name") == "moral_core"
+                and item.get("content") == moral_core.LOCAL_MORAL_INSTRUCTIONS)
+        ) for item in messages
+    )
+    messages = list(messages) if has_compact_core else _ensure_moral_core_message(messages)
     # Owner memory is refreshed at dispatch, never projected onto remote routes.
     _moral_snapshot = _load_raw() if layer == "LOCAL" else None
     messages = moral_core.attach_owner_moral_context(messages, layer, _moral_snapshot)
