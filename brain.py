@@ -81,6 +81,7 @@ import mcp_bridge
 import tool_registry
 import context_manager
 import local_context_runtime
+import local_generation_policy
 import architecture_recall
 from memory.memory_core import read_architecture_records, MemoryReadError
 import local_kv_cache
@@ -5122,6 +5123,11 @@ def main():
             if _status_pilot_turn:
                 print(_local_status_failure_message(result))
                 continue  # Preserve the manual model lock; no fallback.
+            if layer == "LOCAL" and error == "LOCAL_GENERATION_LIMIT_REACHED":
+                print("⚠ Достигнут лимит генерации. Ответ неполный, в историю и память не сохранён.")
+                if result.get("local_partial_answer"):
+                    print(result["local_partial_answer"])
+                continue
             if layer == "LOCAL" and error == "LOCAL_UNVERIFIED_TOOL_CLAIM":
                 print("⚠ Ответ отклонён: модель заявила о неподтверждённой проверке или использовании инструментов. В этом режиме инструменты не вызывались.")
                 continue
@@ -5632,6 +5638,16 @@ def ask_local_model(service, messages, tools=None):
                            "local_context": preflight}
         payload["cache_prompt"] = True
 
+    generation = local_generation_policy.choose_policy(messages, preflight, budget["window"], tools=tools) if budget else None
+    read_timeout = LOCAL_MODEL_RESPONSE_TIMEOUT
+    if generation is not None:
+        print(local_generation_policy.format_policy(generation))
+        if not generation["fits"]:
+            return False, {"error": "LOCAL_CONTEXT_BUDGET_EXCEEDED", "time": 0.0,
+                           "http_attempts": 0, "local_generation": generation}
+        payload["max_tokens"] = generation["max_tokens"]
+        read_timeout = generation["read_timeout_s"]
+
     started = time.time()
 
     response = None
@@ -5642,7 +5658,7 @@ def ask_local_model(service, messages, tools=None):
     pilot = _is_status_pilot_schema(tools)
     if pilot:
         _local_pilot_context_metrics(service, messages, tools)
-    for attempt in range(1 if pilot else 2):
+    for attempt in range(1 if pilot or generation is not None else 2):
         try:
 
 
@@ -5653,7 +5669,7 @@ def ask_local_model(service, messages, tools=None):
                     "Accept": "application/json",
                 },
                 json=payload,
-                timeout=LOCAL_MODEL_RESPONSE_TIMEOUT,
+                timeout=read_timeout,
             )
             break
         except requests.Timeout:
@@ -5668,6 +5684,7 @@ def ask_local_model(service, messages, tools=None):
             "time": time.time() - started,
             "http_attempts": attempt + 1,
             **({"local_context": preflight} if preflight is not None else {}),
+            **({"local_generation": generation} if generation is not None else {}),
         }
 
     elapsed = time.time() - started
@@ -5697,6 +5714,12 @@ def ask_local_model(service, messages, tools=None):
     message = choices[0].get("message", {})
     answer = message.get("content", "")
     tool_calls = message.get("tool_calls", None)
+
+    if generation is not None and choices[0].get("finish_reason") == "length":
+        # Do not treat an incomplete answer/plan as success or persist it as a fact.
+        return False, {"error": "LOCAL_GENERATION_LIMIT_REACHED", "time": elapsed,
+                       "local_generation": generation, "http_attempts": attempt + 1,
+                       "local_partial_answer": answer if isinstance(answer, str) else ""}
 
     if not answer and not tool_calls:
         return False, {
@@ -5730,6 +5753,7 @@ def ask_local_model(service, messages, tools=None):
         **({"local_context": preflight, "local_performance": performance}
            if preflight is not None else {}),
         "http_attempts": attempt + 1,
+        **({"local_generation": generation} if generation is not None else {}),
     }
 
 
@@ -8231,7 +8255,7 @@ def _execute_with_fallback_impl(task, initial_route, messages, max_attempts=3):
         if initial_layer == "LOCAL" and (
             state.get("model_lock_type") == "MANUAL"
             or _err_type == "TIMEOUT"
-            or result.get("error") in {"LOCAL_CONTEXT_BUDGET_EXCEEDED", "LOCAL_UNVERIFIED_TOOL_CLAIM"}
+            or result.get("error") in {"LOCAL_CONTEXT_BUDGET_EXCEEDED", "LOCAL_UNVERIFIED_TOOL_CLAIM", "LOCAL_GENERATION_LIMIT_REACHED"}
         ):
             print("\n⚠ Локальный запрос не завершён. Повтор не выполняется; выбор модели сохранён.")
             return False, result
