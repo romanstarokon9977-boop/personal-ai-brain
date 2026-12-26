@@ -41,9 +41,16 @@ class OfflinePolicyTests(unittest.TestCase):
         response.status_code = 302
         response.headers["Location"] = "https://example.invalid/"
         response._content = b""
+        response._content_consumed = True
         response.url = "http://127.0.0.1:8085/health"
+
+        def redirect(request, **kwargs):
+            # requests.resolve_redirects expects the original PreparedRequest.
+            response.request = request
+            return response
+
         with requests.Session() as session, patch.object(
-                requests.adapters.HTTPAdapter, "send", return_value=response) as transport:
+                requests.adapters.HTTPAdapter, "send", side_effect=redirect) as transport:
             with self.assertRaises(offline_mode.OfflineBlocked):
                 session.get(response.url, proxies={"http": "http://proxy.invalid:3128"})
             transport.assert_called_once()
