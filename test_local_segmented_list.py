@@ -356,6 +356,38 @@ class ExecutionTests(unittest.TestCase):
         self.assertNotIn("НЕИЗВЕСТНЫЙ", calls[1])
         self.assertEqual(s.last_rejected, None)
 
+    def test_normalized_rows_still_require_original_minimum_and_unique_text(self):
+        s = session(2)
+        raw = "Ответ:\n**1.** Короткий ответ.\n2) " + sample(2, 2).split(". ", 1)[1]
+        self.assertFalse(s.run(lambda _: (True, {"answer": raw}), emit=lambda _: None))
+        self.assertEqual(s.last_error, "SEGMENT_WORD_COUNT_TOO_LOW")
+        self.assertEqual(set(s.staged), {2})
+        self.assertEqual(s.repair_sources, {1: "Короткий ответ."})
+        self.assertEqual(s.lines, [])
+        body = sample(1, 1).split(". ", 1)[1]
+        raw = f"1) {body}\n**2.** {body}"
+        projected = verifier.normalize_numbered_layout(raw, 1, 2)
+        self.assertEqual(verifier.inspect_numbered_segment(
+            projected["text"], 1, 2, 12)["error"], "SEGMENT_DUPLICATE_SENTENCE")
+
+    def test_layout_retry_compacts_feedback_before_generation(self):
+        s = session(5)
+        self.assertFalse(s.run(lambda _: (True, {"answer": "Лишняя строка\n" + sample(1, 5)}),
+                               emit=lambda _: None))
+        calls = []
+        def model(prompt):
+            calls.append(prompt)
+            if len(calls) == 1:
+                return False, {"error": "LOCAL_CONTEXT_BUDGET_EXCEEDED", "http_attempts": 0,
+                               "local_context": {"source": "server_template"}}
+            return good(prompt)
+        self.assertTrue(s.run(model, emit=lambda _: None))
+        self.assertLess(len(calls[1]), len(calls[0]))
+        self.assertIn("Было строк: 6, ожидалось: 5", calls[1])
+        self.assertIn("минимум 12", calls[1])
+        self.assertTrue(all(attempts == 2 for attempts in s.item_attempts.values()))
+
+
     def test_rejected_view_is_bounded_and_terminal_safe(self):
         s = session(1)
         raw = "\x1b[31m" + "а" * (lists.MAX_REJECTED_CHARS + 20) + "\u202e"
