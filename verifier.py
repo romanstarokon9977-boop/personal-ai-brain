@@ -822,3 +822,47 @@ def verify_text_response(response, context=None) -> Dict:
     result["category"] = "valid"
     result["reasons"].append("Ответ прошёл детерминированные проверки")
     return result
+
+
+_NUMBERED_LINE = re.compile(r"([1-9][0-9]*)\.\s+(.+)")
+_NUMBERED_WORD = re.compile(r"[^\W_]+(?:[-’'][^\W_]+)*", re.UNICODE)
+
+
+def verify_numbered_segment(text, start, end, minimum_words, previous=()):
+    """Structural evidence only, not factual accuracy or semantic uniqueness."""
+    def fail(code):
+        return {"ok": False, "error": code, "lines": [], "keys": []}
+
+    if (type(start) is not int or type(end) is not int or not 1 <= start <= end <= 100
+            or type(minimum_words) is not int or not 1 <= minimum_words <= 20):
+        return fail("INVALID_SEGMENT_RANGE")
+    if not isinstance(text, str) or len(text) > 48000 or not verify_text_response(text)["ok"]:
+        return fail("INVALID_SEGMENT_TEXT")
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if len(lines) != end - start + 1:
+        return fail("SEGMENT_COUNT_MISMATCH")
+    keys = []
+    seen = set(previous)
+    for index, line in enumerate(lines, start):
+        match = _NUMBERED_LINE.fullmatch(line)
+        if not match or match[1] != str(index):
+            return fail("SEGMENT_NUMBER_MISMATCH")
+        sentence = match[2].strip()
+        if not re.fullmatch(r"[^.!?…]+[.!?]", sentence):
+            return fail("SEGMENT_SENTENCE_INCOMPLETE_OR_MULTIPLE")
+        words = _NUMBERED_WORD.findall(sentence)
+        if len(words) < minimum_words:
+            return fail("SEGMENT_WORD_COUNT_TOO_LOW")
+        key = " ".join(word.casefold() for word in words)
+        if key in seen:
+            return fail("SEGMENT_DUPLICATE_SENTENCE")
+        seen.add(key)
+        keys.append(key)
+    return {
+        "ok": True, "error": None, "lines": lines, "keys": keys,
+        "criteria": {
+            "AC1": {"passed": True, "evidence": f"Exact range {start}–{end}"},
+            "AC2": {"passed": True, "evidence": f"Terminal punctuation and >= {minimum_words} lexical words per line"},
+            "AC3": {"passed": True, "evidence": "No duplicate normalized word sequences"},
+        },
+    }

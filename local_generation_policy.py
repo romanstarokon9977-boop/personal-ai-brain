@@ -23,7 +23,7 @@ _EXTENDED = re.compile(
 _STRUCTURED = re.compile(r"\b(?:json|код|скрипт|план|code|script|plan)\b", re.IGNORECASE)
 
 
-def choose_policy(messages, preflight, window, *, tools=None, continuation=False):
+def choose_policy(messages, preflight, window, *, tools=None, continuation=False, segmented=False):
     """Return a numeric output budget only when actual prompt size is known.
 
     Unknown/custom tool exchanges retain legacy behavior. Explicitly short
@@ -50,7 +50,9 @@ def choose_policy(messages, preflight, window, *, tools=None, continuation=False
     system = "\n".join(m["content"] for m in messages if m.get("role") == "system")
     # Structured internal prompts can require more output than a short user turn.
     structured = bool(re.search(r"\bjson\b", system, re.IGNORECASE)) or bool(_STRUCTURED.search(text))
-    if continuation:
+    if segmented:
+        tier, desired = "segment", 1024
+    elif continuation:
         tier, desired = "continuation", 1024
     elif structured:
         tier, desired = "structured", 1536

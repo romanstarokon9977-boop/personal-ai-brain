@@ -83,6 +83,7 @@ import context_manager
 import local_context_runtime
 import local_generation_policy
 import local_continuation
+import local_segmented_list
 import architecture_recall
 from memory.memory_core import read_architecture_records, MemoryReadError
 import local_kv_cache
@@ -3751,6 +3752,37 @@ def handle_local_continuation(pending, chat_id):
     return ok
 
 
+def run_local_numbered_list(session, chat_id, chat_domain="general"):
+    """Display verified output only; no task/chat/fact writes or remote routing."""
+    if not session.matches(chat_id, state) or ACTIVE_MODE != "conversation":
+        print("LOCAL: список доступен только в исходном чате и с той же ручной моделью.")
+        return False
+    route = {"model": session.model_id, "layer": "LOCAL"}
+    # Fetch relevant context once; all segments share the same bounded prefix.
+    base = [{"role": "system", "content": moral_core.build_system_instruction(
+        moral_core.BASE_SYSTEM_INSTRUCTION)}]
+    base.extend(_build_private_context_messages("LOCAL", session.goal, chat_domain, chat_id))
+    def execute(prompt):
+        if not session.matches(chat_id, state):
+            return False, {"error": "LOCAL_SEGMENT_ROUTE_BLOCKED"}
+        ok, result = controller_execute(route, base + [{"role": "user", "content": prompt}],
+                                        segmented=True)
+        if ok and architecture_recall.unverified_local_tool_claim(result):
+            return False, {"error": "LOCAL_UNVERIFIED_TOOL_CLAIM"}
+        return ok, result
+    ok = session.run(execute, emit=lambda line: print(line, flush=True))
+    print(session.status())
+    if session.lines:
+        print("\n".join(session.lines))
+    if not ok:
+        print("⚠ Список не завершён: " + str(session.last_error))
+        if session.last_error != "SEGMENT_RETRY_LIMIT":
+            print("Повторить непроверенный сегмент: " + local_segmented_list.RESUME)
+    else:
+        print("Структура проверена; фактическая точность не подтверждена. В историю и память не записано.")
+    return ok
+
+
 def main():
     # Безопасная проверка обновлений до запуска сервисов и загрузки пользовательских данных.
     try:
@@ -3984,6 +4016,7 @@ def main():
     # Private, immediate-turn snapshot only; never persisted or routed externally.
     _previous_architecture = None
     _pending_local_answer = None
+    _numbered_session = None
 
     while True:
 
@@ -4056,6 +4089,23 @@ def main():
             command = question.lower()
 
 
+        _list_action = local_segmented_list.command_intent(question)
+        if _list_action is not None:
+            _pending_local_answer = None
+            _previous_architecture = None
+            if _numbered_session is None or not _numbered_session.matches(_active_chat_id, state):
+                _numbered_session = None
+                print("Нет активного LOCAL-списка в этом чате.")
+            elif _list_action == "cancel":
+                _numbered_session = None
+                print("LOCAL: временный список отменён.")
+            elif _list_action == "status":
+                print(_numbered_session.status())
+            else:
+                run_local_numbered_list(_numbered_session, _active_chat_id, _active_chat_domain)
+            continue
+        # Unrelated accepted input clears the temporary list and its contents.
+        _numbered_session = None
         if local_continuation.command_intent(question):
             _previous_architecture = None
             _resume_answer, _pending_local_answer = _pending_local_answer, None
@@ -4872,6 +4922,16 @@ def main():
         # ----------------------------------------------------
         # ОПРЕДЕЛЯЕМ ЗАДАЧУ
         # ----------------------------------------------------
+
+        _list_spec = local_segmented_list.parse_request(question) if not _planner_goal else None
+        if (_list_spec is not None and ACTIVE_MODE == "conversation"
+                and state.get("model_lock_layer") == "LOCAL"
+                and state.get("model_lock_type") == "MANUAL"):
+            _numbered_session = local_segmented_list.ListSession.create(
+                _active_chat_id, state.get("model_lock"), question, _list_spec
+            )
+            run_local_numbered_list(_numbered_session, _active_chat_id, _active_chat_domain)
+            continue
 
         task = detect_task(
             _planner_goal or question
@@ -5702,7 +5762,8 @@ def ask_local_model(service, messages, tools=None):
     budget = service.get("_local_context_budget")
     preflight = None
     continuation = bool(budget and budget.get("continuation") is True)
-    if continuation and (tools or not any(
+    segmented = bool(budget and budget.get("segmented") is True)
+    if (continuation or segmented) and (tools or not any(
             local_context_runtime.managed_service(service, config)
             for config in LOCAL_SERVER_CONFIGS.values())):
         return False, {"error": "LOCAL_CONTINUATION_ROUTE_BLOCKED", "time": 0.0,
@@ -5717,10 +5778,10 @@ def ask_local_model(service, messages, tools=None):
         payload["cache_prompt"] = True
 
     generation = local_generation_policy.choose_policy(
-        messages, preflight, budget["window"], tools=tools, continuation=continuation
+        messages, preflight, budget["window"], tools=tools, continuation=continuation, segmented=segmented
     ) if budget else None
-    if continuation and generation is None:
-        return False, {"error": "LOCAL_CONTINUATION_BUDGET_UNAVAILABLE", "time": 0.0,
+    if (continuation or segmented) and generation is None:
+        return False, {"error": "LOCAL_SEGMENT_BUDGET_UNAVAILABLE" if segmented else "LOCAL_CONTINUATION_BUDGET_UNAVAILABLE", "time": 0.0,
                        "http_attempts": 0, "local_context": preflight}
     hint = local_generation_policy.steering_hint(generation)
     if hint is not None:
@@ -5765,7 +5826,7 @@ def ask_local_model(service, messages, tools=None):
 
 
             headers = {"Content-Type": "application/json", "Accept": "application/json"}
-            if continuation:
+            if continuation or segmented:
                 with requests.Session() as session:
                     session.trust_env = False
                     response = session.post(url, headers=headers, json=payload,
@@ -6279,7 +6340,7 @@ def _specialized_status_model_context(route, messages, tools):
     ]
 
 
-def controller_execute(route, messages, tools=None, *, continuation=False):
+def controller_execute(route, messages, tools=None, *, continuation=False, segmented=False):
     if not route:
         return False, {
             "error": "NO_MODEL_SELECTED",
@@ -6294,10 +6355,14 @@ def controller_execute(route, messages, tools=None, *, continuation=False):
         }
     if offline_mode.is_enabled() and layer != "LOCAL":
         return False, {"error": "OFFLINE_REMOTE_BLOCKED"}
-    if continuation and (layer != "LOCAL" or tools
+    if segmented and (continuation or ACTIVE_MODE != "conversation"
+                      or state.get("model_lock_type") != "MANUAL"):
+        return False, {"error": "LOCAL_SEGMENT_ROUTE_BLOCKED"}
+    if (continuation or segmented) and (layer != "LOCAL" or tools
                          or state.get("model_lock_layer") != "LOCAL"
                          or state.get("model_lock") != model_id):
-        return False, {"error": "LOCAL_CONTINUATION_ROUTE_BLOCKED"}
+        return False, {"error": "LOCAL_SEGMENT_ROUTE_BLOCKED" if segmented
+                       else "LOCAL_CONTINUATION_ROUTE_BLOCKED"}
 
     # Re-attach session mode at the final dispatch boundary. This survives
     # chat switching and history clearing.
@@ -6384,7 +6449,7 @@ def controller_execute(route, messages, tools=None, *, continuation=False):
         )
         if _projection["applied"]:
             print(f"  [LOCAL_PREFIX] history_omitted={_projection['history_omitted']}")
-    if continuation:
+    if continuation or segmented:
         # The captured final context is already bounded and contains protected
         # instructions. Refresh gates above, but never trim the partial answer.
         # The larger continuation prompt is accepted only by real token count.
@@ -6392,13 +6457,25 @@ def controller_execute(route, messages, tools=None, *, continuation=False):
         config = LOCAL_SERVER_CONFIGS.get(model_id, {})
         if not local_context_runtime.managed_service(service, config):
             return False, {"error": "LOCAL_CONTINUATION_ROUTE_BLOCKED"}
-        if not check_local_health(service):
+        if segmented:
+            # A manual LOCAL list must not use environment proxies or redirects,
+            # even when the global OFFLINE switch is not enabled.
+            try:
+                with requests.Session() as health_session:
+                    health_session.trust_env = False
+                    healthy = health_session.get(service["url"] + "/health",
+                                                 timeout=2, allow_redirects=False).status_code == 200
+            except requests.RequestException:
+                healthy = False
+        else:
+            healthy = check_local_health(service)
+        if not healthy:
             return False, {"error": "LOCAL_SERVICE_UNAVAILABLE"}
         local_messages = local_context_runtime.stable_prefix(messages)
         service = {**service, "_local_context_budget": {
             "window": config["ctx_size"], "char_fits": False,
             "context_chars": sum(len(str(m.get("content", ""))) for m in local_messages),
-            "safe_budget": 0, "continuation": True,
+            "safe_budget": 0, "continuation": continuation, "segmented": segmented,
         }}
         return PROVIDER_REGISTRY.execute(
             "LOCAL", model_id, local_messages, tools=None, service=service
