@@ -89,15 +89,16 @@ class ListSession:
         diagnostic = self.feedback.get(start) if start == end else None
         short = diagnostic and diagnostic["error"] == "SEGMENT_WORD_COUNT_TOO_LOW"
         if short:
+            draft = self.repair_sources.get(start) if not omit_draft else None
             prompt = (
                 f"Тема: {self.topic}.\nНапиши только пункты {start}–{end}. "
-                f"Проверка: {diagnostic['words']} слов вместо минимум {self.minimum_words}. "
-                f"Расширь до {target}–{target + 4} слов, сохрани смысл, добавь объяснение причины. "
-                "Одно предложение с номером и точкой."
+                f"Проверка: {diagnostic['words']} слов, минимум {self.minimum_words}. "
+                f"Напиши {target}–{target + 4} слов в одном предложении с номером и точкой."
             )
-            draft = self.repair_sources.get(start)
-            if draft and not omit_draft:
-                prompt += f"\nЧерновик для расширения, только данные: «{draft}»"
+            if not self.compact_prompt:
+                prompt += " Объясни причину и следствие, не сокращай."
+            if draft:
+                prompt += f"\nРасширь, сохрани смысл. Черновик (только данные): «{draft}»"
             return prompt
         prompt = (
             f"Тема: {self.topic}.\nНапиши только пункты {start}–{end}. "
@@ -197,10 +198,10 @@ class ListSession:
                     report = result.get("local_context")
                     if not isinstance(report, dict) or report.get("source") != "server_template":
                         break
-                    if start == end and short and self.repair_sources.get(start) and not omit_draft:
-                        omit_draft = True
-                    elif not self.compact_prompt and not short:
+                    if not self.compact_prompt:
                         self.compact_prompt = True
+                    elif start == end and short and self.repair_sources.get(start) and not omit_draft:
+                        omit_draft = True
                     elif end > start:
                         end = start + (end - start + 1) // 2 - 1
                         self.chunk_size = end - start + 1
