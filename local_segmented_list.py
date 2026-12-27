@@ -16,7 +16,9 @@ _REQUEST = re.compile(
     re.IGNORECASE,
 )
 RESUME = "Продолжи список"
-MAX_ATTEMPTS_PER_SEGMENT = 2
+MAX_ATTEMPTS_PER_ITEM = 3
+# Preflight variants are bounded; they never count as generation attempts.
+MAX_PREFLIGHT_VARIANTS = 6
 
 
 def parse_request(question):
@@ -53,6 +55,10 @@ class ListSession:
     keys: set = field(default_factory=set)
     attempts: dict = field(default_factory=dict)
     last_error: str | None = None
+    staged: dict = field(default_factory=dict)
+    item_attempts: dict = field(default_factory=dict)
+    chunk_size: int = 10
+    compact_prompt: bool = False
 
     @classmethod
     def create(cls, chat_id, model_id, question, spec):
@@ -70,68 +76,161 @@ class ListSession:
                 and state.get("model_lock_type") == "MANUAL")
 
     def status(self):
-        return f"Проверено {len(self.lines)}/{self.count}; " + (
+        return f"Проверено {len(self.lines)}/{self.count}; в текущем блоке проверено {len(self.staged)}; " + (
             "структура завершена" if self.completed else "список не завершён"
         )
 
+    def _prompt(self, start, end):
+        # Never include previous output or a growing repair history. A small
+        # word-count buffer guides the model; the original minimum is binding.
+        target = self.minimum_words + 3
+        prompt = (
+            f"Тема: {self.topic}.\nНапиши только пункты {start}–{end}. "
+            f"Номер с точкой; одно предложение, {target}–{target + 3} слов "
+            f"(минимум {self.minimum_words}); точка в конце."
+        )
+        if not self.compact_prompt:
+            prompt += " Без заголовков, сокращений с точками и повторов."
+        return prompt
+
+    def _smaller_chunk(self, start, end):
+        # On the last permitted generation attempt prefer one item, rather
+        # than risk an entire range on a previously observed format failure.
+        if self.item_attempts.get(start, 0) >= MAX_ATTEMPTS_PER_ITEM - 1:
+            return 1
+        return max(1, (end - start + 1) // 2)
+
+    @property
+    def can_resume(self):
+        return not self.completed and self.last_error not in {
+            "SEGMENT_RETRY_LIMIT", "SEGMENT_PLAN_INVALID", "SEGMENT_FINAL_INVALID",
+            "SEGMENT_CONTEXT_MINIMUM_EXCEEDED",
+        }
+
     def run(self, execute, emit=print):
-        """Sequential segments; pause on any failure, explicit bounded retry."""
+        """Commit whole Planner blocks; repair only missing, unverified rows.
+
+        At most three actual generation attempts per numbered item, with an
+        explicit resume after a failed inference or failed verification.
+        Preflight variants may be tried immediately because no inference ran.
+        """
+        if not self.can_resume:
+            return self.completed
         while not self.completed:
             ready = planner.get_ready_steps(self.plan)
             if len(ready) != 1:
                 self.last_error = "SEGMENT_PLAN_INVALID"
                 break
-            step = ready[0]
-            step_id = step["id"]
-            start = len(self.lines) + 1
-            end = min(start + 9, self.count)
-            if step_id != f"segment_{start:03d}":
+            step_id = ready[0]["id"]
+            block_start = len(self.lines) + 1
+            block_end = min(block_start + 9, self.count)
+            if step_id != f"segment_{block_start:03d}":
                 self.last_error = "SEGMENT_PLAN_INVALID"
                 break
-            if self.attempts.get(step_id, 0) >= MAX_ATTEMPTS_PER_SEGMENT:
+            missing = [i for i in range(block_start, block_end + 1) if i not in self.staged]
+            if not missing:
+                checked = verifier.verify_numbered_segment(
+                    "\n".join(self.staged[i]["line"] for i in range(block_start, block_end + 1)),
+                    block_start, block_end, self.minimum_words, self.keys,
+                )
+                if not checked["ok"]:
+                    self.last_error = "SEGMENT_FINAL_INVALID"
+                    break
+                if block_end == self.count:
+                    final = verifier.verify_numbered_segment(
+                        "\n".join(self.lines + checked["lines"]), 1, self.count, self.minimum_words
+                    )
+                    if not final["ok"]:
+                        self.last_error = "SEGMENT_FINAL_INVALID"
+                        break
+                planner.start_step(self.plan, step_id)
+                planner.complete_step(self.plan, step_id, checked["criteria"])
+                self.lines.extend(checked["lines"])
+                self.keys.update(checked["keys"])
+                self.staged.clear()
+                self.last_error = None
+                self.chunk_size = min(10, self.chunk_size * 2)
+                emit(f"[LOCAL_SEGMENT] verified={len(self.lines)}/{self.count}")
+                continue
+
+            start = missing[0]
+            if self.item_attempts.get(start, 0) >= MAX_ATTEMPTS_PER_ITEM:
                 self.last_error = "SEGMENT_RETRY_LIMIT"
                 break
-            self.attempts[step_id] = self.attempts.get(step_id, 0) + 1
-            prompt = (
-                f"Тема: {self.topic}.\n"
-                f"Напиши только пункты {start}–{end} из списка из {self.count} предложений. "
-                f"Каждый пункт: номер с точкой, одно законченное предложение "
-                f"не менее {self.minimum_words} слов, с точкой в конце. "
-                "Без заголовков, пояснений, сокращений с точками и повторов."
-            )
-            if self.lines:
-                # Bounded topic continuity; never feed the whole prior list.
-                prompt += "\nПоследняя проверенная строка (не повторяй): " + self.lines[-1][-240:]
-            if self.last_error:
-                prompt += "\nИсправь формат: строго соблюдай номера, длину и завершённость."
-            emit(f"[LOCAL_SEGMENT] range={start}-{end} attempt={self.attempts[step_id]}")
-            try:
-                ok, result = execute(prompt)
-            except Exception:
-                self.last_error = "SEGMENT_DISPATCH_FAILED"
+            # Never cross a verified row or an exhausted item's attempt limit.
+            end = start
+            for i in range(start + 1, min(start + self.chunk_size, block_end + 1)):
+                if i in self.staged or self.item_attempts.get(i, 0) >= MAX_ATTEMPTS_PER_ITEM:
+                    break
+                end = i
+            for variant in range(MAX_PREFLIGHT_VARIANTS):
+                emit(f"[LOCAL_SEGMENT] range={start}-{end} attempt={self.item_attempts.get(start, 0) + 1}")
+                try:
+                    ok, result = execute(self._prompt(start, end))
+                except Exception:
+                    ok, result = False, {"error": "SEGMENT_DISPATCH_FAILED"}
+                if not isinstance(result, dict):
+                    ok, result = False, {"error": "SEGMENT_DISPATCH_FAILED"}
+                code = result.get("error")
+                no_dispatch = (not ok and type(result.get("http_attempts")) is int
+                               and result["http_attempts"] == 0)
+                if no_dispatch and code == "LOCAL_CONTEXT_BUDGET_EXCEEDED":
+                    report = result.get("local_context")
+                    if not isinstance(report, dict) or report.get("source") != "server_template":
+                        break
+                    if not self.compact_prompt:
+                        self.compact_prompt = True
+                    elif end > start:
+                        end = start + (end - start + 1) // 2 - 1
+                        self.chunk_size = end - start + 1
+                    else:
+                        code = "SEGMENT_CONTEXT_MINIMUM_EXCEEDED"
+                        result = {**result, "error": code}
+                        break
+                    emit(f"[LOCAL_SEGMENT] preflight_adjusted=True range={start}-{end} attempts_consumed=0")
+                    continue
                 break
-            if not ok or not isinstance(result, dict):
-                code = result.get("error") if isinstance(result, dict) else None
+            else:
+                # Never treat the last failed preflight as a generation.
+                ok, result = False, {"error": "SEGMENT_CONTEXT_MINIMUM_EXCEEDED", "http_attempts": 0}
+                no_dispatch = True
+
+            if not no_dispatch:
+                self.attempts[step_id] = self.attempts.get(step_id, 0) + 1
+                for i in range(start, end + 1):
+                    self.item_attempts[i] = self.item_attempts.get(i, 0) + 1
+
+            if not ok:
+                code = result.get("error")
                 self.last_error = code if isinstance(code, str) and re.fullmatch(
                     r"[A-Z0-9_]{1,80}", code) else "SEGMENT_DISPATCH_FAILED"
+                if not no_dispatch:
+                    if self.last_error == "LOCAL_GENERATION_LIMIT_REACHED":
+                        self.chunk_size = self._smaller_chunk(start, end)
+                    if any(self.item_attempts.get(i, 0) >= MAX_ATTEMPTS_PER_ITEM
+                           for i in range(start, end + 1)):
+                        self.last_error = "SEGMENT_RETRY_LIMIT"
                 break
-            checked = verifier.verify_numbered_segment(
-                result.get("answer"), start, end, self.minimum_words, self.keys
+
+            seen = self.keys | {row["key"] for row in self.staged.values()}
+            inspected = verifier.inspect_numbered_segment(
+                result.get("answer"), start, end, self.minimum_words, seen
             )
-            if not checked["ok"]:
-                self.last_error = checked["error"]
+            self.staged.update(inspected["accepted"])
+            if not inspected["ok"]:
+                self.last_error = inspected["error"]
+                for diagnostic in inspected["diagnostics"]:
+                    emit("[LOCAL_SEGMENT] " + " ".join(
+                        f"{key}={value}" for key, value in diagnostic.items()
+                    ))
+                if not inspected["accepted"]:
+                    self.chunk_size = self._smaller_chunk(start, end)
+                # Preserve valid rows in RAM, but do not advance the Planner
+                # until the original block passes complete structural checks.
+                if any(self.item_attempts.get(i, 0) >= MAX_ATTEMPTS_PER_ITEM
+                       for i in range(start, end + 1) if i not in self.staged):
+                    self.last_error = "SEGMENT_RETRY_LIMIT"
                 break
-            if end == self.count:
-                final = verifier.verify_numbered_segment(
-                    "\n".join(self.lines + checked["lines"]), 1, self.count, self.minimum_words
-                )
-                if not final["ok"]:
-                    self.last_error = final["error"]
-                    break
-            planner.start_step(self.plan, step_id)
-            planner.complete_step(self.plan, step_id, checked["criteria"])
-            self.lines.extend(checked["lines"])
-            self.keys.update(checked["keys"])
             self.last_error = None
-            emit(f"[LOCAL_SEGMENT] verified={len(self.lines)}/{self.count}")
+
         return self.completed
