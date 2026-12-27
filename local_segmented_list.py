@@ -128,12 +128,21 @@ class ListSession:
         )
         if self.layout_feedback:
             old = self.layout_feedback
+            if self.compact_prompt:
+                return (
+                    f"Тема: {self.topic}.\nНапиши только пункты {start}–{end}. "
+                    f"Было строк: {old['actual_lines']}, ожидалось: {old['expected_rows']}. "
+                    f"Сейчас ровно {end - start + 1} строк; номер с точкой, "
+                    f"одно предложение {target}–{target + 4} слов, минимум {self.minimum_words}. "
+                    "Без пояснений."
+                )
             prompt += (f" Ошибка формата: было {old['numbered_rows']} пунктов и "
                        f"{old['actual_lines']} строк вместо {old['expected_rows']}. "
                        f"Сейчас ровно {end - start + 1} строк; номера {start}–{end} по порядку."
                        " Без заголовков и пояснений.")
         elif not self.compact_prompt:
-            prompt += " Без заголовков, сокращений с точками и повторов."
+            prompt += (f" Ровно {end - start + 1} строк, по одному номеру на строку."
+                       " Без заголовков, сокращений с точками и повторов.")
         return prompt
 
     def _smaller_chunk(self, start, end):
