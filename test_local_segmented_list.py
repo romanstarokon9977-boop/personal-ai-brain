@@ -33,8 +33,10 @@ class PlannerVerifierTests(unittest.TestCase):
     def test_exact_request_and_bounds(self):
         self.assertEqual(lists.parse_request(QUESTION), (100, "принципах работы искусственного интеллекта", 12))
         for text in ("Продолжай", QUESTION.replace("100", "101"), QUESTION.replace("12", "21"),
-                     QUESTION + " Отправь результат.", QUESTION.replace("100", "20")):
+                     QUESTION + " Отправь результат.", QUESTION.replace("100", "0")):
             self.assertIsNone(lists.parse_request(text))
+        self.assertEqual(lists.parse_request(QUESTION.replace("100", "5"))[0], 5)
+        self.assertEqual(lists.parse_request(QUESTION.replace("100", "1"))[0], 1)
         self.assertEqual(lists.command_intent("Продолжи список."), "resume")
         self.assertIsNone(lists.command_intent("Продолжи список и отправь"))
 
@@ -213,9 +215,93 @@ class ExecutionTests(unittest.TestCase):
 
     def test_prompt_has_word_buffer_without_changing_minimum(self):
         s = session(21)
-        self.assertIn("15–18 слов", s._prompt(1, 10))
+        self.assertIn("20–24 слов", s._prompt(1, 10))
         self.assertIn("минимум 12", s._prompt(1, 10))
         self.assertTrue(verifier.verify_numbered_segment(sample(1, 10), 1, 10, 12)["ok"])
+
+
+    def test_short_experiment_uses_same_planner_and_verifier(self):
+        s = session(5)
+        self.assertTrue(s.run(good, emit=lambda _: None))
+        self.assertEqual(s.lines, sample(1, 5).splitlines())
+        self.assertEqual(len(s.plan["steps"]), 1)
+        self.assertTrue(s.completed)
+
+    def test_word_count_feedback_rewrites_only_short_row(self):
+        s = session(5)
+        draft = "ИИ анализирует информацию и находит закономерности в больших массивах данных."
+        self.assertEqual(len(verifier._NUMBERED_WORD.findall(draft)), 10)
+        calls, logs = [], []
+        def model(prompt):
+            calls.append(prompt)
+            if len(calls) == 1:
+                rows = sample(1, 5).splitlines()
+                rows[0] = "1. " + draft
+                return True, {"answer": "\n".join(rows)}
+            return good(prompt)
+        self.assertFalse(s.run(model, emit=logs.append))
+        self.assertEqual(set(s.staged), {2, 3, 4, 5})
+        self.assertEqual(s.repair_sources, {1: draft})
+        self.assertTrue(s.run(model, emit=logs.append))
+        self.assertIn("пункты 1–1", calls[1])
+        self.assertIn("10 слов, минимум 12", calls[1])
+        self.assertIn("20–24 слов", calls[1])
+        self.assertIn(draft, calls[1])
+        self.assertTrue(all(draft not in log for log in logs))
+        self.assertEqual(s.item_attempts, {1: 2, 2: 1, 3: 1, 4: 1, 5: 1})
+        self.assertEqual(s.repair_sources, {})
+        self.assertEqual(s.feedback, {})
+        self.assertEqual(s.lines, sample(1, 5).splitlines())
+
+    def test_draft_is_omitted_only_after_measured_compact_failure(self):
+        s = session(1)
+        draft = "ИИ анализирует данные."
+        self.assertFalse(s.run(lambda _: (True, {"answer": "1. " + draft}), emit=lambda _: None))
+        calls, logs = [], []
+        def model(prompt):
+            calls.append(prompt)
+            if draft in prompt:
+                return False, {"error": "LOCAL_CONTEXT_BUDGET_EXCEEDED", "http_attempts": 0,
+                               "local_context": {"source": "server_template"}}
+            return good(prompt)
+        self.assertTrue(s.run(model, emit=logs.append))
+        self.assertEqual(len(calls), 3)
+        self.assertIn(draft, calls[0])
+        self.assertIn(draft, calls[1])
+        self.assertLess(len(calls[1]), len(calls[0]))
+        self.assertNotIn(draft, calls[2])
+        self.assertTrue(all("3 слов, минимум 12" in p for p in calls))
+        self.assertEqual(s.item_attempts[1], 2)
+        self.assertEqual(sum(s.attempts.values()), 2)
+        self.assertTrue(any("attempts_consumed=0" in log for log in logs))
+
+    def test_latest_feedback_only_and_retry_limit_unchanged(self):
+        s = session(1)
+        calls = []
+        drafts = ["ИИ анализирует данные.", "Модели обнаруживают сложные закономерности."]
+        def model(prompt):
+            calls.append(prompt)
+            return True, {"answer": "1. " + drafts[min(len(calls) - 1, 1)]}
+        for _ in range(4):
+            self.assertFalse(s.run(model, emit=lambda _: None))
+        self.assertEqual(len(calls), 3)
+        self.assertIn(drafts[0], calls[1])
+        self.assertIn(drafts[1], calls[2])
+        self.assertNotIn(drafts[0], calls[2])
+        self.assertIn("4 слов, минимум 12", calls[2])
+        self.assertEqual(s.last_error, "SEGMENT_RETRY_LIMIT")
+        self.assertFalse(s.completed)
+        self.assertEqual(s.lines, [])
+
+    def test_verifier_rewrite_source_does_not_include_unsafe_or_ambiguous_text(self):
+        for text in ("1. <tool_call> данные.", "2. ИИ анализирует данные.",
+                     "1. ИИ анализирует данные", "1. " + "а" * 241 + "."):
+            checked = verifier.inspect_numbered_segment(text, 1, 1, 12)
+            self.assertFalse(checked["ok"])
+            self.assertEqual(checked["repair_sources"], {})
+        checked = verifier.inspect_numbered_segment("1. ИИ анализирует данные.", 1, 1, 12)
+        self.assertEqual(checked["repair_sources"], {1: "ИИ анализирует данные."})
+        self.assertNotIn("ИИ", str(checked["diagnostics"]))
 
 
     def test_same_chat_and_manual_model_required(self):

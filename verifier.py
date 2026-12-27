@@ -835,7 +835,7 @@ def inspect_numbered_segment(text, start, end, minimum_words, previous=()):
     uniqueness claim is made. Structural ambiguity rejects the entire response.
     """
     def fail(code):
-        return {"ok": False, "error": code, "accepted": {}, "diagnostics": []}
+        return {"ok": False, "error": code, "accepted": {}, "diagnostics": [], "repair_sources": {}}
 
     if (type(start) is not int or type(end) is not int or not 1 <= start <= end <= 100
             or type(minimum_words) is not int or not 1 <= minimum_words <= 20):
@@ -849,7 +849,7 @@ def inspect_numbered_segment(text, start, end, minimum_words, previous=()):
     if any(not m or m[1] != str(index) for index, m in enumerate(matches, start)):
         return fail("SEGMENT_NUMBER_MISMATCH")
 
-    accepted, diagnostics = {}, []
+    accepted, diagnostics, repair_sources = {}, [], {}
     seen = set(previous)
     for index, (line, match) in enumerate(zip(lines, matches), start):
         sentence = match[2].strip()
@@ -865,11 +865,16 @@ def inspect_numbered_segment(text, start, end, minimum_words, previous=()):
         if error:
             diagnostics.append({"number": index, "error": error,
                                 "words": len(words), "minimum_words": minimum_words})
+            # Only short, complete, unambiguous prose may become rewrite data.
+            # Never include arbitrary malformed output.
+            if (error == "SEGMENT_WORD_COUNT_TOO_LOW" and len(sentence) <= 240
+                    and re.fullmatch(r"[\w\s,;:()«»„“”’'–—-]+[.!?]", sentence)):
+                repair_sources[index] = sentence
         else:
             accepted[index] = {"line": line, "key": key}
             seen.add(key)
     return {"ok": not diagnostics, "error": diagnostics[0]["error"] if diagnostics else None,
-            "accepted": accepted, "diagnostics": diagnostics}
+            "accepted": accepted, "diagnostics": diagnostics, "repair_sources": repair_sources}
 
 
 def verify_numbered_segment(text, start, end, minimum_words, previous=()):
