@@ -93,7 +93,8 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual(s.plan["steps"][1]["status"], "pending")
         self.assertTrue(s.run(good, emit=lambda _: None))
         self.assertEqual(len(s.lines), 23)
-        self.assertEqual(s.attempts["segment_011"], 2)
+        self.assertEqual(s.attempts["segment_011"], 3)
+        self.assertEqual(s.item_attempts[11], 2)
 
     def test_retry_limit_and_failed_format_never_complete(self):
         s = session(23)
@@ -103,10 +104,115 @@ class ExecutionTests(unittest.TestCase):
             return True, {"answer": "1. Слишком коротко."}
         for _ in range(3):
             self.assertFalse(s.run(bad, emit=lambda _: None))
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), lists.MAX_ATTEMPTS_PER_ITEM)
         self.assertEqual(s.last_error, "SEGMENT_RETRY_LIMIT")
         self.assertEqual(s.lines, [])
         self.assertFalse(s.completed)
+
+    def test_selective_repair_retains_correct_rows_and_diagnostics(self):
+        s = session(23)
+        calls, logs = [], []
+        def model(prompt):
+            calls.append(prompt)
+            if len(calls) == 2:
+                rows = sample(11, 20).splitlines()
+                rows[2] = "13. Мало слов."
+                rows[7] = "18. Незавершённое предложение"
+                return True, {"answer": "\n".join(rows)}
+            return good(prompt)
+        self.assertFalse(s.run(model, emit=logs.append))
+        self.assertEqual(len(s.lines), 10)
+        self.assertEqual(set(s.staged), {11, 12, 14, 15, 16, 17, 19, 20})
+        self.assertTrue(any("number=13" in log and "words=2" in log for log in logs))
+        self.assertTrue(any("number=18" in log and "SEGMENT_SENTENCE_INCOMPLETE_OR_MULTIPLE" in log for log in logs))
+        self.assertEqual(s.plan["steps"][1]["status"], "pending")
+        self.assertTrue(s.run(model, emit=logs.append))
+        self.assertIn("пункты 13–13", calls[2])
+        self.assertIn("пункты 18–18", calls[3])
+        self.assertEqual(s.item_attempts[13], 2)
+        self.assertEqual(s.item_attempts[11], 1)
+        self.assertEqual(s.lines, sample(1, 23).splitlines())
+        self.assertEqual(s.staged, {})
+
+    def test_real_preflight_failure_does_not_consume_generation_attempt(self):
+        s = session(23)
+        calls, logs = [], []
+        def model(prompt):
+            calls.append(prompt)
+            if len(calls) == 2:
+                return False, {"error": "LOCAL_CONTEXT_BUDGET_EXCEEDED", "http_attempts": 0,
+                    "local_context": {"source": "server_template", "template_tokens": 1018,
+                                      "template_margin": 16, "token_budget": 1024}}
+            return good(prompt)
+        self.assertTrue(s.run(model, emit=logs.append))
+        self.assertIn("пункты 11–20", calls[1])
+        self.assertIn("пункты 11–20", calls[2])
+        self.assertLess(len(calls[2]), len(calls[1]))
+        self.assertNotIn(s.lines[9], calls[2])
+        self.assertEqual(s.item_attempts[11], 1)
+        self.assertEqual(s.attempts["segment_011"], 1)
+        self.assertTrue(any("attempts_consumed=0" in log for log in logs))
+
+    def test_preflight_shrinks_to_one_and_never_spends_attempts(self):
+        s = session(21)
+        calls = []
+        def model(prompt):
+            calls.append(prompt)
+            m = re.search(r"только пункты (\d+)–(\d+)", prompt)
+            if m[1] != m[2]:
+                return False, {"error": "LOCAL_CONTEXT_BUDGET_EXCEEDED", "http_attempts": 0,
+                    "local_context": {"source": "server_template"}}
+            return good(prompt)
+        self.assertTrue(s.run(model, emit=lambda _: None))
+        self.assertTrue(all(n == 1 for n in s.item_attempts.values()))
+        self.assertEqual(sum(s.attempts.values()), 21)
+        self.assertEqual(len(s.lines), 21)
+        self.assertTrue(any("пункты 1–1" in p for p in calls))
+
+    def test_minimum_preflight_failure_is_bounded(self):
+        s = session(21)
+        calls = []
+        def model(prompt):
+            calls.append(prompt)
+            return False, {"error": "LOCAL_CONTEXT_BUDGET_EXCEEDED", "http_attempts": 0,
+                "local_context": {"source": "server_template"}}
+        self.assertFalse(s.run(model, emit=lambda _: None))
+        self.assertEqual(s.last_error, "SEGMENT_CONTEXT_MINIMUM_EXCEEDED")
+        self.assertFalse(s.can_resume)
+        self.assertEqual(s.item_attempts, {})
+        self.assertEqual(s.attempts, {})
+        self.assertLessEqual(len(calls), lists.MAX_PREFLIGHT_VARIANTS)
+        count = len(calls)
+        self.assertFalse(s.run(model, emit=lambda _: None))
+        self.assertEqual(len(calls), count)
+
+    def test_unmeasured_and_unavailable_do_not_trigger_automatic_variants(self):
+        for error, report in [("LOCAL_CONTEXT_BUDGET_EXCEEDED", {"source": "character_fallback"}),
+                              ("LOCAL_SERVICE_UNAVAILABLE", None)]:
+            with self.subTest(error=error):
+                s = session(21)
+                mock = MagicMock(return_value=(False, {"error": error, "http_attempts": 0,
+                                                       "local_context": report}))
+                self.assertFalse(s.run(mock, emit=lambda _: None))
+                mock.assert_called_once()
+                self.assertEqual(s.attempts, {})
+                self.assertEqual(s.item_attempts, {})
+                self.assertTrue(s.can_resume)
+
+    def test_ambiguous_numbering_cannot_stage_any_rows(self):
+        s = session(21)
+        text = sample(1, 10).replace("10. ", "11. ")
+        self.assertFalse(s.run(lambda _: (True, {"answer": text}), emit=lambda _: None))
+        self.assertEqual(s.last_error, "SEGMENT_NUMBER_MISMATCH")
+        self.assertEqual(s.staged, {})
+        self.assertEqual(s.lines, [])
+
+    def test_prompt_has_word_buffer_without_changing_minimum(self):
+        s = session(21)
+        self.assertIn("15–18 слов", s._prompt(1, 10))
+        self.assertIn("минимум 12", s._prompt(1, 10))
+        self.assertTrue(verifier.verify_numbered_segment(sample(1, 10), 1, 10, 12)["ok"])
+
 
     def test_same_chat_and_manual_model_required(self):
         s = session()
