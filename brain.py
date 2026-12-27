@@ -3752,7 +3752,7 @@ def handle_local_continuation(pending, chat_id):
     return ok
 
 
-def run_local_numbered_list(session, chat_id):
+def run_local_numbered_list(session, chat_id, chat_domain="general"):
     """Display verified output only; no task/chat/fact writes or remote routing."""
     if not session.matches(chat_id, state) or ACTIVE_MODE != "conversation":
         print("LOCAL: список доступен только в исходном чате и с той же ручной моделью.")
@@ -3761,7 +3761,7 @@ def run_local_numbered_list(session, chat_id):
     # Fetch relevant context once; all segments share the same bounded prefix.
     base = [{"role": "system", "content": moral_core.build_system_instruction(
         moral_core.BASE_SYSTEM_INSTRUCTION)}]
-    base.extend(_build_private_context_messages("LOCAL", session.goal, "general", chat_id))
+    base.extend(_build_private_context_messages("LOCAL", session.goal, chat_domain, chat_id))
     def execute(prompt):
         if not session.matches(chat_id, state):
             return False, {"error": "LOCAL_SEGMENT_ROUTE_BLOCKED"}
@@ -4102,7 +4102,7 @@ def main():
             elif _list_action == "status":
                 print(_numbered_session.status())
             else:
-                run_local_numbered_list(_numbered_session, _active_chat_id)
+                run_local_numbered_list(_numbered_session, _active_chat_id, _active_chat_domain)
             continue
         # Unrelated accepted input clears the temporary list and its contents.
         _numbered_session = None
@@ -4930,7 +4930,7 @@ def main():
             _numbered_session = local_segmented_list.ListSession.create(
                 _active_chat_id, state.get("model_lock"), question, _list_spec
             )
-            run_local_numbered_list(_numbered_session, _active_chat_id)
+            run_local_numbered_list(_numbered_session, _active_chat_id, _active_chat_domain)
             continue
 
         task = detect_task(
@@ -5781,7 +5781,7 @@ def ask_local_model(service, messages, tools=None):
         messages, preflight, budget["window"], tools=tools, continuation=continuation, segmented=segmented
     ) if budget else None
     if (continuation or segmented) and generation is None:
-        return False, {"error": "LOCAL_CONTINUATION_BUDGET_UNAVAILABLE", "time": 0.0,
+        return False, {"error": "LOCAL_SEGMENT_BUDGET_UNAVAILABLE" if segmented else "LOCAL_CONTINUATION_BUDGET_UNAVAILABLE", "time": 0.0,
                        "http_attempts": 0, "local_context": preflight}
     hint = local_generation_policy.steering_hint(generation)
     if hint is not None:
@@ -6355,10 +6355,14 @@ def controller_execute(route, messages, tools=None, *, continuation=False, segme
         }
     if offline_mode.is_enabled() and layer != "LOCAL":
         return False, {"error": "OFFLINE_REMOTE_BLOCKED"}
+    if segmented and (continuation or ACTIVE_MODE != "conversation"
+                      or state.get("model_lock_type") != "MANUAL"):
+        return False, {"error": "LOCAL_SEGMENT_ROUTE_BLOCKED"}
     if (continuation or segmented) and (layer != "LOCAL" or tools
                          or state.get("model_lock_layer") != "LOCAL"
                          or state.get("model_lock") != model_id):
-        return False, {"error": "LOCAL_CONTINUATION_ROUTE_BLOCKED"}
+        return False, {"error": "LOCAL_SEGMENT_ROUTE_BLOCKED" if segmented
+                       else "LOCAL_CONTINUATION_ROUTE_BLOCKED"}
 
     # Re-attach session mode at the final dispatch boundary. This survives
     # chat switching and history clearing.
@@ -6453,7 +6457,19 @@ def controller_execute(route, messages, tools=None, *, continuation=False, segme
         config = LOCAL_SERVER_CONFIGS.get(model_id, {})
         if not local_context_runtime.managed_service(service, config):
             return False, {"error": "LOCAL_CONTINUATION_ROUTE_BLOCKED"}
-        if not check_local_health(service):
+        if segmented:
+            # A manual LOCAL list must not use environment proxies or redirects,
+            # even when the global OFFLINE switch is not enabled.
+            try:
+                with requests.Session() as health_session:
+                    health_session.trust_env = False
+                    healthy = health_session.get(service["url"] + "/health",
+                                                 timeout=2, allow_redirects=False).status_code == 200
+            except requests.RequestException:
+                healthy = False
+        else:
+            healthy = check_local_health(service)
+        if not healthy:
             return False, {"error": "LOCAL_SERVICE_UNAVAILABLE"}
         local_messages = local_context_runtime.stable_prefix(messages)
         service = {**service, "_local_context_budget": {
