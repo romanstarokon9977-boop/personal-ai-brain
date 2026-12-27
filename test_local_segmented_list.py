@@ -105,7 +105,11 @@ class ExecutionTests(unittest.TestCase):
         for _ in range(3):
             self.assertFalse(s.run(bad, emit=lambda _: None))
         self.assertEqual(len(calls), lists.MAX_ATTEMPTS_PER_ITEM)
+        self.assertIn("пункты 1–10", calls[0])
+        self.assertIn("пункты 1–5", calls[1])
+        self.assertIn("пункты 1–1", calls[2])
         self.assertEqual(s.last_error, "SEGMENT_RETRY_LIMIT")
+        self.assertFalse(s.can_resume)
         self.assertEqual(s.lines, [])
         self.assertFalse(s.completed)
 
