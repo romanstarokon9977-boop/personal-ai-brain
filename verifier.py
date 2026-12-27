@@ -828,6 +828,87 @@ _NUMBERED_LINE = re.compile(r"([1-9][0-9]*)\.\s+(.+)")
 _NUMBERED_WORD = re.compile(r"[^\W_]+(?:[-’'][^\W_]+)*", re.UNICODE)
 
 
+
+_LAYOUT_NUMBER = re.compile(r"([1-9][0-9]{0,2})[.)]\s+(.+)")
+_LAYOUT_BOLD_NUMBER = re.compile(r"\*\*([1-9][0-9]{0,2})[.)]\*\*\s+(.+)")
+_LAYOUT_HEADERS = {"список:", "ответ:", "предложения:"}
+_LAYOUT_WRAP = re.compile(r"[а-яёa-z][\w ,;:()«»„“”’'–—-]*[.!?]?")
+
+
+def _layout_numbered_row(line):
+    """Recognize only plain or explicitly supported Markdown number markers."""
+    if line.startswith("**") and line.endswith("**") and line.count("**") == 2:
+        line = line[2:-2].strip()
+    match = _LAYOUT_BOLD_NUMBER.fullmatch(line) or _LAYOUT_NUMBER.fullmatch(line)
+    if not match:
+        return None
+    body = match[2].strip()
+    if body.startswith("**") and body.endswith("**") and body.count("**") == 2:
+        body = body[2:-2].strip()
+    if not body:
+        return None
+    return int(match[1]), body
+
+
+def normalize_numbered_layout(text, start, end):
+    """Conservative formatting projection, with numeric layout diagnostics.
+
+    No numbers are invented or reordered, and no arbitrary prose is removed.
+    Only exact generic headings, balanced bold markers, ')' numbering, and
+    lowercase plain-prose line wraps after unfinished rows can be normalized.
+    The ordinary strict verifier must still accept the resulting rows.
+    """
+    report = {
+        "expected_rows": end - start + 1, "actual_lines": 0,
+        "numbered_rows": 0, "other_lines": 0, "first_number": 0,
+        "last_number": 0, "normalized": False, "header_lines": 0,
+        "wrapped_lines": 0,
+    }
+    original = {"text": text, "layout": report}
+    if not isinstance(text, str) or len(text) > 48000:
+        return original
+    raw = text.splitlines()
+    nonblank = [line.strip() for line in raw if line.strip()]
+    numbers = [row[0] for line in nonblank
+               if (row := _layout_numbered_row(line)) is not None]
+    report.update(actual_lines=len(nonblank), numbered_rows=len(numbers),
+                  other_lines=len(nonblank) - len(numbers),
+                  first_number=numbers[0] if numbers else 0,
+                  last_number=numbers[-1] if numbers else 0)
+    if (numbers != list(range(start, end + 1))
+            or not verify_text_response(text)["ok"]
+            or any(not ch.isprintable() and ch not in "\r\n\t" for ch in text)):
+        return original
+
+    rows = []
+    headers = wraps = 0
+    separated = False
+    for raw_line in raw:
+        line = raw_line.strip()
+        if not line:
+            separated = True
+            continue
+        row = _layout_numbered_row(line)
+        if row is not None:
+            rows.append(row)
+        elif not rows and headers == 0 and line.casefold() in _LAYOUT_HEADERS:
+            headers += 1
+        elif (rows and not separated and not rows[-1][1].endswith((".", "!", "?", "…"))
+              and _LAYOUT_WRAP.fullmatch(line)):
+            number, body = rows[-1]
+            rows[-1] = number, body + " " + line
+            wraps += 1
+        else:
+            return original
+        separated = False
+
+    canonical = "\n".join(f"{number}. {body}" for number, body in rows)
+    # Do not report whitespace-only changes as a special normalization.
+    report.update(normalized=canonical != "\n".join(nonblank),
+                  header_lines=headers, wrapped_lines=wraps)
+    return {"text": canonical, "layout": report}
+
+
 def inspect_numbered_segment(text, start, end, minimum_words, previous=()):
     """Inspect strictly numbered rows; keep valid rows only in an unambiguous range.
 
@@ -840,7 +921,8 @@ def inspect_numbered_segment(text, start, end, minimum_words, previous=()):
     if (type(start) is not int or type(end) is not int or not 1 <= start <= end <= 100
             or type(minimum_words) is not int or not 1 <= minimum_words <= 20):
         return fail("INVALID_SEGMENT_RANGE")
-    if not isinstance(text, str) or len(text) > 48000 or not verify_text_response(text)["ok"]:
+    if (not isinstance(text, str) or len(text) > 48000 or not verify_text_response(text)["ok"]
+            or any(not ch.isprintable() and ch not in "\r\n\t" for ch in text)):
         return fail("INVALID_SEGMENT_TEXT")
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     if len(lines) != end - start + 1:
