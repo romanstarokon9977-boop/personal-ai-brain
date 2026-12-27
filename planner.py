@@ -180,7 +180,7 @@ def build_local_git_plan(goal: str, operations: Any) -> Dict[str, Any]:
 
 def build_local_numbered_plan(goal: str, count: int, minimum_words: int) -> Dict[str, Any]:
     """Inert sequential plan for the bounded, explicitly requested text format."""
-    if (type(count) is not int or not 21 <= count <= 100
+    if (type(count) is not int or not 1 <= count <= 100
             or type(minimum_words) is not int or not 1 <= minimum_words <= 20):
         raise PlanValidationError("INVALID_LOCAL_NUMBERED_RANGE")
     steps = []
