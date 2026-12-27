@@ -19,6 +19,8 @@ RESUME = "Продолжи список"
 MAX_ATTEMPTS_PER_ITEM = 3
 # Preflight variants are bounded; they never count as generation attempts.
 MAX_PREFLIGHT_VARIANTS = 6
+MAX_REJECTED_CHARS = 6000
+_LAYOUT_ERRORS = {"SEGMENT_COUNT_MISMATCH", "SEGMENT_NUMBER_MISMATCH"}
 
 
 def parse_request(question):
@@ -37,6 +39,8 @@ def command_intent(question):
         return "resume"
     if text in {"статус списка", "local list status"}:
         return "status"
+    if text in {"покажи отклонённый ответ", "покажи отклоненный ответ", "local list rejected"}:
+        return "rejected"
     if text in {"отмени список", "local list cancel"}:
         return "cancel"
     return None
@@ -61,6 +65,8 @@ class ListSession:
     compact_prompt: bool = False
     feedback: dict = field(default_factory=dict)
     repair_sources: dict = field(default_factory=dict)
+    layout_feedback: dict = field(default_factory=dict)
+    last_rejected: dict | None = None
 
     @classmethod
     def create(cls, chat_id, model_id, question, spec):
@@ -81,6 +87,21 @@ class ListSession:
         return f"Проверено {len(self.lines)}/{self.count}; в текущем блоке проверено {len(self.staged)}; " + (
             "структура завершена" if self.completed else "список не завершён"
         )
+
+    def rejected_report(self):
+        """Explicit local display only; escape control characters for terminals."""
+        entry = self.last_rejected
+        if entry is None:
+            return "Нет сохранённого отклонённого ответа в этой сессии."
+        raw = entry["text"]
+        visible = "".join(ch if ch == "\n" or ch.isprintable()
+                          else repr(ch)[1:-1] for ch in raw)
+        header = (f"Отклонённая генерация {entry['start']}–{entry['end']}: "
+                  f"{entry['error']}. Не проверено, не записано в память.\n"
+                  "Перед передачей текста наружу проверь его на личные данные.\n")
+        stats = " ".join(f"{key}={value}" for key, value in entry["layout"].items())
+        suffix = "\n[Показаны только первые 6000 символов.]" if entry["truncated"] else ""
+        return header + stats + "\n--- начало отклонённого текста ---\n" + visible + suffix + "\n--- конец ---"
 
     def _prompt(self, start, end, *, omit_draft=False):
         # No accumulated list or growing correction history. Give explicit
@@ -105,7 +126,13 @@ class ListSession:
             f"Номер с точкой; одно развёрнутое предложение, {target}–{target + 4} слов "
             f"(минимум {self.minimum_words}); объясни причину или следствие; точка в конце."
         )
-        if not self.compact_prompt:
+        if self.layout_feedback:
+            old = self.layout_feedback
+            prompt += (f" Ошибка формата: было {old['numbered_rows']} пунктов и "
+                       f"{old['actual_lines']} строк вместо {old['expected_rows']}. "
+                       f"Сейчас ровно {end - start + 1} строк; номера {start}–{end} по порядку."
+                       " Без заголовков и пояснений.")
+        elif not self.compact_prompt:
             prompt += " Без заголовков, сокращений с точками и повторов."
         return prompt
 
@@ -164,6 +191,9 @@ class ListSession:
                 self.lines.extend(checked["lines"])
                 self.keys.update(checked["keys"])
                 self.staged.clear()
+                self.layout_feedback.clear()
+                if self.completed:
+                    self.last_rejected = None
                 self.last_error = None
                 self.chunk_size = min(10, self.chunk_size * 2)
                 emit(f"[LOCAL_SEGMENT] verified={len(self.lines)}/{self.count}")
@@ -235,9 +265,22 @@ class ListSession:
                 break
 
             seen = self.keys | {row["key"] for row in self.staged.values()}
+            raw = result.get("answer")
+            projected = verifier.normalize_numbered_layout(raw, start, end)
+            layout = projected["layout"]
             inspected = verifier.inspect_numbered_segment(
-                result.get("answer"), start, end, self.minimum_words, seen
+                projected["text"], start, end, self.minimum_words, seen
             )
+            emit("[LOCAL_LAYOUT] " + " ".join(f"{k}={v}" for k, v in layout.items()))
+            self.layout_feedback = dict(layout) if inspected["error"] in _LAYOUT_ERRORS else {}
+            if not inspected["ok"]:
+                self.last_rejected = None
+                if isinstance(raw, str):
+                    self.last_rejected = {
+                        "start": start, "end": end, "error": inspected["error"],
+                        "layout": dict(layout), "text": raw[:MAX_REJECTED_CHARS],
+                        "truncated": len(raw) > MAX_REJECTED_CHARS,
+                    }
             self.staged.update(inspected["accepted"])
             for i in range(start, end + 1):
                 self.feedback.pop(i, None)
