@@ -93,6 +93,13 @@ class ListSession:
             prompt += " Без заголовков, сокращений с точками и повторов."
         return prompt
 
+    def _smaller_chunk(self, start, end):
+        # On the last permitted generation attempt prefer one item, rather
+        # than risk an entire range on a previously observed format failure.
+        if self.item_attempts.get(start, 0) >= MAX_ATTEMPTS_PER_ITEM - 1:
+            return 1
+        return max(1, (end - start + 1) // 2)
+
     @property
     def can_resume(self):
         return not self.completed and self.last_error not in {
@@ -197,8 +204,12 @@ class ListSession:
                 code = result.get("error")
                 self.last_error = code if isinstance(code, str) and re.fullmatch(
                     r"[A-Z0-9_]{1,80}", code) else "SEGMENT_DISPATCH_FAILED"
-                if not no_dispatch and self.last_error == "LOCAL_GENERATION_LIMIT_REACHED":
-                    self.chunk_size = max(1, (end - start + 1) // 2)
+                if not no_dispatch:
+                    if self.last_error == "LOCAL_GENERATION_LIMIT_REACHED":
+                        self.chunk_size = self._smaller_chunk(start, end)
+                    if any(self.item_attempts.get(i, 0) >= MAX_ATTEMPTS_PER_ITEM
+                           for i in range(start, end + 1)):
+                        self.last_error = "SEGMENT_RETRY_LIMIT"
                 break
 
             seen = self.keys | {row["key"] for row in self.staged.values()}
@@ -213,7 +224,7 @@ class ListSession:
                         f"{key}={value}" for key, value in diagnostic.items()
                     ))
                 if not inspected["accepted"]:
-                    self.chunk_size = max(1, (end - start + 1) // 2)
+                    self.chunk_size = self._smaller_chunk(start, end)
                 # Preserve valid rows in RAM, but do not advance the Planner
                 # until the original block passes complete structural checks.
                 if any(self.item_attempts.get(i, 0) >= MAX_ATTEMPTS_PER_ITEM
