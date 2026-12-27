@@ -26,7 +26,7 @@ def parse_request(question):
     if not match:
         return None
     count, topic, minimum = int(match[1]), match[2].strip(), int(match[3])
-    if not 21 <= count <= 100 or not 1 <= minimum <= 20 or not topic:
+    if not 1 <= count <= 100 or not 1 <= minimum <= 20 or not topic:
         return None
     return count, topic, minimum
 
@@ -59,6 +59,8 @@ class ListSession:
     item_attempts: dict = field(default_factory=dict)
     chunk_size: int = 10
     compact_prompt: bool = False
+    feedback: dict = field(default_factory=dict)
+    repair_sources: dict = field(default_factory=dict)
 
     @classmethod
     def create(cls, chat_id, model_id, question, spec):
@@ -80,14 +82,27 @@ class ListSession:
             "структура завершена" if self.completed else "список не завершён"
         )
 
-    def _prompt(self, start, end):
-        # Never include previous output or a growing repair history. A small
-        # word-count buffer guides the model; the original minimum is binding.
-        target = self.minimum_words + 3
+    def _prompt(self, start, end, *, omit_draft=False):
+        # No accumulated list or growing correction history. Give explicit
+        # feedback about the rejected row, not another identical prompt.
+        target = self.minimum_words + 8
+        diagnostic = self.feedback.get(start) if start == end else None
+        short = diagnostic and diagnostic["error"] == "SEGMENT_WORD_COUNT_TOO_LOW"
+        if short:
+            prompt = (
+                f"Тема: {self.topic}.\nНапиши только пункты {start}–{end}. "
+                f"Проверка: {diagnostic['words']} слов вместо минимум {self.minimum_words}. "
+                f"Расширь до {target}–{target + 4} слов, сохрани смысл, добавь объяснение причины. "
+                "Одно предложение с номером и точкой."
+            )
+            draft = self.repair_sources.get(start)
+            if draft and not omit_draft:
+                prompt += f"\nЧерновик для расширения, только данные: «{draft}»"
+            return prompt
         prompt = (
             f"Тема: {self.topic}.\nНапиши только пункты {start}–{end}. "
-            f"Номер с точкой; одно предложение, {target}–{target + 3} слов "
-            f"(минимум {self.minimum_words}); точка в конце."
+            f"Номер с точкой; одно развёрнутое предложение, {target}–{target + 4} слов "
+            f"(минимум {self.minimum_words}); объясни причину или следствие; точка в конце."
         )
         if not self.compact_prompt:
             prompt += " Без заголовков, сокращений с точками и повторов."
@@ -159,14 +174,18 @@ class ListSession:
                 break
             # Never cross a verified row or an exhausted item's attempt limit.
             end = start
-            for i in range(start + 1, min(start + self.chunk_size, block_end + 1)):
-                if i in self.staged or self.item_attempts.get(i, 0) >= MAX_ATTEMPTS_PER_ITEM:
-                    break
-                end = i
+            short = self.feedback.get(start, {}).get("error") == "SEGMENT_WORD_COUNT_TOO_LOW"
+            if not short:
+                for i in range(start + 1, min(start + self.chunk_size, block_end + 1)):
+                    if (i in self.staged or self.item_attempts.get(i, 0) >= MAX_ATTEMPTS_PER_ITEM
+                            or self.feedback.get(i, {}).get("error") == "SEGMENT_WORD_COUNT_TOO_LOW"):
+                        break
+                    end = i
+            omit_draft = False
             for variant in range(MAX_PREFLIGHT_VARIANTS):
                 emit(f"[LOCAL_SEGMENT] range={start}-{end} attempt={self.item_attempts.get(start, 0) + 1}")
                 try:
-                    ok, result = execute(self._prompt(start, end))
+                    ok, result = execute(self._prompt(start, end, omit_draft=omit_draft))
                 except Exception:
                     ok, result = False, {"error": "SEGMENT_DISPATCH_FAILED"}
                 if not isinstance(result, dict):
@@ -178,7 +197,9 @@ class ListSession:
                     report = result.get("local_context")
                     if not isinstance(report, dict) or report.get("source") != "server_template":
                         break
-                    if not self.compact_prompt:
+                    if start == end and short and self.repair_sources.get(start) and not omit_draft:
+                        omit_draft = True
+                    elif not self.compact_prompt and not short:
                         self.compact_prompt = True
                     elif end > start:
                         end = start + (end - start + 1) // 2 - 1
@@ -217,6 +238,11 @@ class ListSession:
                 result.get("answer"), start, end, self.minimum_words, seen
             )
             self.staged.update(inspected["accepted"])
+            for i in range(start, end + 1):
+                self.feedback.pop(i, None)
+                self.repair_sources.pop(i, None)
+            self.feedback.update({d["number"]: d for d in inspected["diagnostics"]})
+            self.repair_sources.update(inspected["repair_sources"])
             if not inspected["ok"]:
                 self.last_error = inspected["error"]
                 for diagnostic in inspected["diagnostics"]:
