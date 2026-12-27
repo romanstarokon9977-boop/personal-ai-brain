@@ -3764,11 +3764,11 @@ def run_local_numbered_list(session, chat_id, chat_domain="general"):
     base.extend(_build_private_context_messages("LOCAL", session.goal, chat_domain, chat_id))
     def execute(prompt):
         if not session.matches(chat_id, state):
-            return False, {"error": "LOCAL_SEGMENT_ROUTE_BLOCKED"}
+            return False, {"error": "LOCAL_SEGMENT_ROUTE_BLOCKED", "http_attempts": 0}
         ok, result = controller_execute(route, base + [{"role": "user", "content": prompt}],
                                         segmented=True)
         if ok and architecture_recall.unverified_local_tool_claim(result):
-            return False, {"error": "LOCAL_UNVERIFIED_TOOL_CLAIM"}
+            return False, {"error": "LOCAL_UNVERIFIED_TOOL_CLAIM", "http_attempts": result.get("http_attempts", 1)}
         return ok, result
     ok = session.run(execute, emit=lambda line: print(line, flush=True))
     print(session.status())
@@ -3776,8 +3776,8 @@ def run_local_numbered_list(session, chat_id, chat_domain="general"):
         print("\n".join(session.lines))
     if not ok:
         print("⚠ Список не завершён: " + str(session.last_error))
-        if session.last_error != "SEGMENT_RETRY_LIMIT":
-            print("Повторить непроверенный сегмент: " + local_segmented_list.RESUME)
+        if session.can_resume:
+            print("Повторить только непроверенные пункты: " + local_segmented_list.RESUME)
     else:
         print("Структура проверена; фактическая точность не подтверждена. В историю и память не записано.")
     return ok
@@ -6357,12 +6357,12 @@ def controller_execute(route, messages, tools=None, *, continuation=False, segme
         return False, {"error": "OFFLINE_REMOTE_BLOCKED"}
     if segmented and (continuation or ACTIVE_MODE != "conversation"
                       or state.get("model_lock_type") != "MANUAL"):
-        return False, {"error": "LOCAL_SEGMENT_ROUTE_BLOCKED"}
+        return False, {"error": "LOCAL_SEGMENT_ROUTE_BLOCKED", "http_attempts": 0}
     if (continuation or segmented) and (layer != "LOCAL" or tools
                          or state.get("model_lock_layer") != "LOCAL"
                          or state.get("model_lock") != model_id):
         return False, {"error": "LOCAL_SEGMENT_ROUTE_BLOCKED" if segmented
-                       else "LOCAL_CONTINUATION_ROUTE_BLOCKED"}
+                       else "LOCAL_CONTINUATION_ROUTE_BLOCKED", "http_attempts": 0}
 
     # Re-attach session mode at the final dispatch boundary. This survives
     # chat switching and history clearing.
@@ -6456,7 +6456,8 @@ def controller_execute(route, messages, tools=None, *, continuation=False, segme
         service = controller_resolve_local(model_id)
         config = LOCAL_SERVER_CONFIGS.get(model_id, {})
         if not local_context_runtime.managed_service(service, config):
-            return False, {"error": "LOCAL_CONTINUATION_ROUTE_BLOCKED"}
+            return False, {"error": "LOCAL_SEGMENT_ROUTE_BLOCKED" if segmented else "LOCAL_CONTINUATION_ROUTE_BLOCKED",
+                           "http_attempts": 0}
         if segmented:
             # A manual LOCAL list must not use environment proxies or redirects,
             # even when the global OFFLINE switch is not enabled.
@@ -6470,7 +6471,7 @@ def controller_execute(route, messages, tools=None, *, continuation=False, segme
         else:
             healthy = check_local_health(service)
         if not healthy:
-            return False, {"error": "LOCAL_SERVICE_UNAVAILABLE"}
+            return False, {"error": "LOCAL_SERVICE_UNAVAILABLE", "http_attempts": 0}
         local_messages = local_context_runtime.stable_prefix(messages)
         service = {**service, "_local_context_budget": {
             "window": config["ctx_size"], "char_fits": False,
