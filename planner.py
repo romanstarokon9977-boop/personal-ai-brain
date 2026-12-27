@@ -178,6 +178,28 @@ def build_local_git_plan(goal: str, operations: Any) -> Dict[str, Any]:
     return validate_plan(goal, raw_steps)
 
 
+def build_local_numbered_plan(goal: str, count: int, minimum_words: int) -> Dict[str, Any]:
+    """Inert sequential plan for the bounded, explicitly requested text format."""
+    if (type(count) is not int or not 21 <= count <= 100
+            or type(minimum_words) is not int or not 1 <= minimum_words <= 20):
+        raise PlanValidationError("INVALID_LOCAL_NUMBERED_RANGE")
+    steps = []
+    for start in range(1, count + 1, 10):
+        end = min(count, start + 9)
+        steps.append({
+            "id": f"segment_{start:03d}",
+            "title": f"{start}–{end}",
+            "description": f"Generate numbered sentences {start}–{end}",
+            "depends_on": [steps[-1]["id"]] if steps else [],
+            "acceptance_criteria": [
+                f"Exactly the sequential numbers {start}–{end}",
+                f"Every complete sentence contains at least {minimum_words} words",
+                "No exact duplicate sentences within or across verified segments",
+            ],
+        })
+    return validate_plan(goal, steps)
+
+
 def parse_plan_response(response_text: str, goal: str) -> Dict[str, Any]:
     """Извлекает JSON-план из ответа модели и строго валидирует его."""
     if not isinstance(response_text, str) or not response_text.strip():
