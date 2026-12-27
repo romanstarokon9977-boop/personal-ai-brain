@@ -178,6 +178,30 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(result["error"], "LOCAL_CONTEXT_BUDGET_EXCEEDED")
         factory.assert_not_called()
 
+    def test_controller_dispatch_preserves_owner_context_and_measured_cap(self):
+        msgs = [{"role": "system", "content": brain.moral_core.build_system_instruction(
+            brain.moral_core.BASE_SYSTEM_INSTRUCTION)},
+            {"role": "system", "name": "memory", "content": "synthetic owner rules"},
+            {"role": "user", "content": "Напиши только пункты 1–10"}]
+        with patch.dict(brain.state, LOCK), \
+                patch.object(brain, "ACTIVE_MODE", "conversation"), \
+                patch.object(brain, "_load_raw", return_value={"entries": []}), \
+                patch.object(brain.requests, "Session") as factory, \
+                patch.object(brain.PROVIDER_REGISTRY, "execute", return_value=(True, {"answer": "ok"})) as execute:
+            health = factory.return_value.__enter__.return_value
+            health.get.return_value.status_code = 200
+            ok, _ = brain.controller_execute({"layer": "LOCAL", "model": "qwen3"}, msgs, segmented=True)
+            self.assertTrue(ok)
+            self.assertFalse(health.trust_env)
+            self.assertFalse(health.get.call_args.kwargs["allow_redirects"])
+            self.assertIn(msgs[1], execute.call_args.args[2])
+            budget = execute.call_args.kwargs["service"]["_local_context_budget"]
+            self.assertTrue(budget["segmented"])
+            self.assertFalse(budget["continuation"])
+            self.assertFalse(budget["char_fits"])
+            self.assertIsNone(execute.call_args.kwargs["tools"])
+
+
     def test_controller_rejects_remote_auto_and_tools(self):
         with patch.dict(brain.state, LOCK), \
                 patch.object(brain, "ACTIVE_MODE", "conversation"), \
