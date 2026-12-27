@@ -85,6 +85,9 @@ class ListSession:
             step_id = step["id"]
             start = len(self.lines) + 1
             end = min(start + 9, self.count)
+            if step_id != f"segment_{start:03d}":
+                self.last_error = "SEGMENT_PLAN_INVALID"
+                break
             if self.attempts.get(step_id, 0) >= MAX_ATTEMPTS_PER_SEGMENT:
                 self.last_error = "SEGMENT_RETRY_LIMIT"
                 break
@@ -118,18 +121,17 @@ class ListSession:
             if not checked["ok"]:
                 self.last_error = checked["error"]
                 break
+            if end == self.count:
+                final = verifier.verify_numbered_segment(
+                    "\n".join(self.lines + checked["lines"]), 1, self.count, self.minimum_words
+                )
+                if not final["ok"]:
+                    self.last_error = final["error"]
+                    break
             planner.start_step(self.plan, step_id)
             planner.complete_step(self.plan, step_id, checked["criteria"])
             self.lines.extend(checked["lines"])
             self.keys.update(checked["keys"])
             self.last_error = None
             emit(f"[LOCAL_SEGMENT] verified={len(self.lines)}/{self.count}")
-        if self.completed:
-            final = verifier.verify_numbered_segment(
-                "\n".join(self.lines), 1, self.count, self.minimum_words
-            )
-            if not final["ok"]:
-                self.last_error = final["error"]
-                return False
-            return True
-        return False
+        return self.completed
