@@ -1,0 +1,194 @@
+"""Deterministic list acceptance and bounded local dispatch regression tests."""
+import os
+import re
+import unittest
+from unittest.mock import patch, MagicMock
+
+os.environ.setdefault("OPENROUTER_API_KEY", "ci-placeholder-not-a-secret")
+import brain
+import planner
+import verifier
+import local_segmented_list as lists
+import local_context_runtime as context
+
+QUESTION = ("Напиши 100 пронумерованных предложений о принципах работы искусственного интеллекта. "
+            "Каждое предложение должно содержать не менее 12 слов. Не сокращай список.")
+LOCK = {"model_lock": "qwen3", "model_lock_layer": "LOCAL", "model_lock_type": "MANUAL"}
+
+
+def sample(start, end):
+    return "\n".join(f"{i}. Это отдельное предложение под номером {i} содержит достаточно слов для проверки строгого формата списка." for i in range(start, end + 1))
+
+
+def session(count=100):
+    return lists.ListSession.create("chat-a", "qwen3", QUESTION, (count, "ИИ", 12))
+
+
+def good(prompt):
+    m = re.search(r"только пункты (\d+)–(\d+)", prompt)
+    return True, {"answer": sample(int(m[1]), int(m[2]))}
+
+
+class PlannerVerifierTests(unittest.TestCase):
+    def test_exact_request_and_bounds(self):
+        self.assertEqual(lists.parse_request(QUESTION), (100, "принципах работы искусственного интеллекта", 12))
+        for text in ("Продолжай", QUESTION.replace("100", "101"), QUESTION.replace("12", "21"),
+                     QUESTION + " Отправь результат.", QUESTION.replace("100", "20")):
+            self.assertIsNone(lists.parse_request(text))
+        self.assertEqual(lists.command_intent("Продолжи список."), "resume")
+        self.assertIsNone(lists.command_intent("Продолжи список и отправь"))
+
+    def test_planner_sequence_and_dependencies(self):
+        plan = planner.build_local_numbered_plan(QUESTION, 23, 12)
+        self.assertEqual([s["title"] for s in plan["steps"]], ["1–10", "11–20", "21–23"])
+        self.assertEqual([s["id"] for s in planner.get_ready_steps(plan)], ["segment_001"])
+        self.assertEqual(plan["steps"][1]["depends_on"], ["segment_001"])
+        with self.assertRaises(planner.PlanValidationError):
+            planner.build_local_numbered_plan(QUESTION, 101, 12)
+
+    def test_verifier_exact_range_words_completion_and_duplicates(self):
+        valid = sample(1, 10)
+        checked = verifier.verify_numbered_segment(valid, 1, 10, 12)
+        self.assertTrue(checked["ok"])
+        cases = [
+            (valid.replace("10. ", "11. "), "SEGMENT_NUMBER_MISMATCH"),
+            (valid.replace("1. Это отдельное предложение под номером 1 содержит достаточно слов для проверки строгого формата списка.", "1. Слишком коротко."), "SEGMENT_WORD_COUNT_TOO_LOW"),
+            (valid[:-1], "SEGMENT_SENTENCE_INCOMPLETE_OR_MULTIPLE"),
+            (valid + "\n11. Лишний пункт.", "SEGMENT_COUNT_MISMATCH"),
+            (valid.replace("под номером 2 ", "под номером 1 "), "SEGMENT_DUPLICATE_SENTENCE"),
+        ]
+        for text, expected in cases:
+            with self.subTest(error=expected):
+                self.assertEqual(verifier.verify_numbered_segment(text, 1, 10, 12)["error"], expected)
+        self.assertEqual(verifier.verify_numbered_segment(
+            valid, 1, 10, 12, checked["keys"])["error"], "SEGMENT_DUPLICATE_SENTENCE")
+
+
+class ExecutionTests(unittest.TestCase):
+    def test_full_100_items_bounded_prompts_and_final_verification(self):
+        s = session()
+        prompts = []
+        def run(prompt):
+            prompts.append(prompt)
+            return good(prompt)
+        self.assertTrue(s.run(run, emit=lambda _: None))
+        self.assertEqual(len(prompts), 10)
+        self.assertEqual(len(s.lines), 100)
+        self.assertEqual(s.plan["status"], "completed")
+        self.assertTrue(all(step["evidence"] for step in s.plan["steps"]))
+        self.assertNotIn(s.lines[0], prompts[-1])
+        self.assertLess(max(map(len, prompts)), 1000)
+        self.assertTrue(verifier.verify_numbered_segment("\n".join(s.lines), 1, 100, 12)["ok"])
+
+    def test_pause_resume_keeps_only_verified_prefix(self):
+        s = session(23)
+        prompts = []
+        def fail_second(prompt):
+            prompts.append(prompt)
+            if len(prompts) == 2:
+                return False, {"error": "LOCAL_GENERATION_LIMIT_REACHED", "local_partial_answer": sample(11, 14)}
+            return good(prompt)
+        self.assertFalse(s.run(fail_second, emit=lambda _: None))
+        self.assertEqual(s.lines, sample(1, 10).splitlines())
+        self.assertEqual(s.plan["steps"][1]["status"], "pending")
+        self.assertTrue(s.run(good, emit=lambda _: None))
+        self.assertEqual(len(s.lines), 23)
+        self.assertEqual(s.attempts["segment_011"], 2)
+
+    def test_retry_limit_and_failed_format_never_complete(self):
+        s = session(23)
+        calls = []
+        def bad(prompt):
+            calls.append(prompt)
+            return True, {"answer": "1. Слишком коротко."}
+        for _ in range(3):
+            self.assertFalse(s.run(bad, emit=lambda _: None))
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(s.last_error, "SEGMENT_RETRY_LIMIT")
+        self.assertEqual(s.lines, [])
+        self.assertFalse(s.completed)
+
+    def test_same_chat_and_manual_model_required(self):
+        s = session()
+        self.assertTrue(s.matches("chat-a", LOCK))
+        self.assertFalse(s.matches("chat-b", LOCK))
+        self.assertFalse(s.matches("chat-a", {**LOCK, "model_lock_type": "AUTO"}))
+        self.assertFalse(s.matches("chat-a", {**LOCK, "model_lock_layer": "API"}))
+        self.assertFalse(s.matches("chat-a", {**LOCK, "model_lock": "qwen25_3b"}))
+
+    def test_brain_handler_does_not_save_or_route_external(self):
+        s = session(23)
+        def dispatch(route, msgs, **kwargs):
+            self.assertEqual(route, {"model": "qwen3", "layer": "LOCAL"})
+            self.assertEqual(kwargs, {"segmented": True})
+            return good(msgs[-1]["content"])
+        with patch.dict(brain.state, LOCK), \
+                patch.object(brain, "ACTIVE_MODE", "conversation"), \
+                patch.object(brain, "_build_private_context_messages", return_value=[]) as private, \
+                patch.object(brain, "controller_execute", side_effect=dispatch) as execute, \
+                patch.object(brain, "controller_route") as router, \
+                patch.object(brain.chat_system, "save_chat") as save, \
+                patch.object(brain.task_manager, "create_task") as task, \
+                patch.object(brain, "process_extraction_flow") as facts, \
+                patch("builtins.print"):
+            self.assertTrue(brain.run_local_numbered_list(s, "chat-a", "work"))
+            self.assertFalse(brain.run_local_numbered_list(s, "chat-b", "work"))
+            self.assertEqual(execute.call_count, 3)
+            private.assert_called_once_with("LOCAL", QUESTION, "work", "chat-a")
+            router.assert_not_called()
+            save.assert_not_called()
+            task.assert_not_called()
+            facts.assert_not_called()
+
+
+class DispatchTests(unittest.TestCase):
+    def test_segment_measured_loopback_and_single_post(self):
+        service = {**brain.LOCAL_MODEL_SERVICES["qwen3"], "_local_context_budget": {
+            "window": 4096, "char_fits": False, "context_chars": 1000, "safe_budget": 0,
+            "segmented": True,
+        }}
+        msgs = [{"role": "user", "content": "Напиши пункты 1–10"}]
+        response = MagicMock(status_code=200)
+        response.json.return_value = {"choices": [{"message": {"content": sample(1, 10)}, "finish_reason": "stop"}]}
+        with patch.object(context, "count_prompt_tokens", return_value=550) as count, \
+                patch.object(brain.requests, "Session") as factory, \
+                patch.object(brain.requests, "post") as post:
+            local = factory.return_value.__enter__.return_value
+            local.post.return_value = response
+            ok, result = brain.ask_local_model(service, msgs)
+            self.assertTrue(ok)
+            self.assertEqual(result["local_generation"]["tier"], "segment")
+            self.assertEqual(result["local_generation"]["max_tokens"], 1024)
+            self.assertEqual(local.post.call_args.kwargs["json"]["messages"], msgs)
+            self.assertFalse(local.trust_env)
+            self.assertFalse(local.post.call_args.kwargs["allow_redirects"])
+            count.assert_called_once()
+            local.post.assert_called_once()
+            post.assert_not_called()
+
+    def test_segment_unmeasured_fails_closed(self):
+        service = {**brain.LOCAL_MODEL_SERVICES["qwen3"], "_local_context_budget": {
+            "window": 4096, "char_fits": False, "context_chars": 1000, "safe_budget": 0,
+            "segmented": True,
+        }}
+        with patch.object(context, "count_prompt_tokens", return_value=None), \
+                patch.object(brain.requests, "Session") as factory:
+            ok, result = brain.ask_local_model(service, [{"role": "user", "content": "test"}])
+        self.assertFalse(ok)
+        self.assertEqual(result["error"], "LOCAL_CONTEXT_BUDGET_EXCEEDED")
+        factory.assert_not_called()
+
+    def test_controller_rejects_remote_auto_and_tools(self):
+        with patch.dict(brain.state, LOCK), \
+                patch.object(brain, "ACTIVE_MODE", "conversation"), \
+                patch.object(brain.PROVIDER_REGISTRY, "execute") as execute:
+            msgs = [{"role": "user", "content": "test"}]
+            self.assertFalse(brain.controller_execute({"layer": "API", "model": "cloud"}, msgs, segmented=True)[0])
+            self.assertFalse(brain.controller_execute({"layer": "LOCAL", "model": "qwen3"}, msgs, tools=[{}], segmented=True)[0])
+            with patch.dict(brain.state, {"model_lock_type": "AUTO"}):
+                self.assertFalse(brain.controller_execute({"layer": "LOCAL", "model": "qwen3"}, msgs, segmented=True)[0])
+            execute.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
