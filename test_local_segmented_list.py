@@ -537,5 +537,113 @@ class DispatchTests(unittest.TestCase):
             execute.assert_not_called()
 
 
+class GrammarTests(unittest.TestCase):
+    def test_short_natural_requests_and_spoken_counts(self):
+        cases = {
+            "Напиши 5 предложений об ИИ, минимум 12 слов": (5, "ИИ", 12),
+            "Расскажи об ИИ в пяти предложениях": (5, "ИИ", 1),
+            "Пожалуйста, дай три предложения о йоге.": (3, "йоге", 1),
+            "Составь 10 предложений про память, в каждом не менее 8 слов": (10, "память", 8),
+            "Напиши 100 предложений об ИИ": (100, "ИИ", 1),
+        }
+        for question, expected in cases.items():
+            with self.subTest(question=question):
+                self.assertEqual(lists.parse_request(question), expected)
+        for question in ("Напиши 101 предложение об ИИ", "Напиши 5 предложений об ИИ, по 12 слов",
+                         "Напиши 5 предложений об ИИ. Отправь их.", "Расскажи об ИИ"):
+            self.assertIsNone(lists.parse_request(question))
+        self.assertEqual(lists.command_intent("Продолжай список"), "resume")
+        self.assertEqual(lists.command_intent("Останови список"), "cancel")
+
+    def test_grammar_is_bounded_numeric_and_requires_each_word(self):
+        g = grammar.build((91, 100, 12))
+        self.assertTrue(g.startswith('root ::= "91. " sentence'))
+        self.assertIn('"100. " sentence', g)
+        self.assertNotIn('"90. "', g)
+        self.assertEqual(g.splitlines()[0].count(' sentence'), 10)
+        self.assertEqual(g.splitlines()[1].count(" sep word"), 11)
+        self.assertIn("(sep word)* [.!?]", g)
+        for bad in ((True, 1, 12), (0, 1, 12), (1, 11, 12), (1, 1, 21),
+                    (1, 1, "12"), [1, 1, 12], None):
+            with self.assertRaises(ValueError):
+                grammar.build(bad)
+
+    def test_canary_checks_enforcement_not_http_success(self):
+        service = {"url": "http://127.0.0.1:8085", "model": "qwen3"}
+        with patch.object(grammar.requests, "Session") as factory:
+            session = factory.return_value.__enter__.return_value
+            response = session.post.return_value
+            response.status_code = 200
+            for answer, finish, expected in (("OK", "stop", True), ("NO", "stop", False),
+                                              ("OK", "length", False)):
+                response.json.return_value = {"choices": [
+                    {"message": {"content": answer}, "finish_reason": finish}]}
+                self.assertEqual(grammar.probe(service), expected)
+            payload = session.post.call_args.kwargs["json"]
+            self.assertEqual(payload["grammar"], 'root ::= "OK"')
+            self.assertEqual(payload["messages"], [{"role": "user", "content": "Reply with exactly NO."}])
+            self.assertFalse(session.trust_env)
+            self.assertFalse(session.post.call_args.kwargs["allow_redirects"])
+            before = session.post.call_count
+            self.assertFalse(grammar.probe({**service, "url": "https://example.org"}))
+            self.assertEqual(session.post.call_count, before)
+
+    def test_probe_failure_blocks_actual_generation(self):
+        service = {**brain.LOCAL_MODEL_SERVICES["qwen3"], "_local_context_budget": {
+            "window": 4096, "char_fits": False, "context_chars": 1000, "safe_budget": 0,
+            "segmented": True, "segment_spec": (1, 5, 12),
+        }}
+        with patch.object(context, "count_prompt_tokens", return_value=550), \
+                patch.object(grammar, "probe", return_value=False) as probe, \
+                patch.object(brain.requests, "Session") as factory:
+            ok, result = brain.ask_local_model(service, [{"role": "user", "content": "synthetic private context"}])
+        self.assertFalse(ok)
+        self.assertEqual(result["error"], "LOCAL_GRAMMAR_UNAVAILABLE")
+        self.assertEqual(result["http_attempts"], 0)
+        probe.assert_called_once_with(service)
+        factory.assert_not_called()
+
+    def test_constrained_transport_sends_grammar_and_never_retries_unconstrained(self):
+        service = {**brain.LOCAL_MODEL_SERVICES["qwen3"], "_local_context_budget": {
+            "window": 4096, "char_fits": False, "context_chars": 1000, "safe_budget": 0,
+            "segmented": True, "segment_spec": (4, 4, 12),
+        }}
+        with patch.object(context, "count_prompt_tokens", return_value=550), \
+                patch.object(grammar, "probe", return_value=True), \
+                patch.object(brain.requests, "Session") as factory:
+            local = factory.return_value.__enter__.return_value
+            local.post.return_value.status_code = 400
+            ok, result = brain.ask_local_model(service, [{"role": "user", "content": "test"}])
+            self.assertFalse(ok)
+            self.assertEqual(result["error"], "LOCAL_GRAMMAR_REQUEST_REJECTED")
+            local.post.assert_called_once()
+            self.assertEqual(local.post.call_args.kwargs["json"]["grammar"], grammar.build((4, 4, 12)))
+
+    def test_unavailable_grammar_never_completes_or_consumes_attempt(self):
+        s = session(5)
+        execute = MagicMock(return_value=(False, {"error": "LOCAL_GRAMMAR_UNAVAILABLE", "http_attempts": 0}))
+        self.assertFalse(s.run(execute, emit=lambda _: None))
+        self.assertFalse(s.can_resume)
+        self.assertEqual(s.item_attempts, {})
+        self.assertFalse(s.completed)
+        self.assertFalse(s.run(execute, emit=lambda _: None))
+        execute.assert_called_once()
+
+    def test_prior_cause_effect_failure_still_rejected_by_verifier(self):
+        s = session(1)
+        calls = []
+        def model(prompt, *, segment_spec):
+            calls.append(prompt)
+            self.assertEqual(segment_spec, (1, 1, 12))
+            return True, {"answer": "1. Слишком коротко."} if len(calls) == 1 else {
+                "answer": sample(1, 1) + "\nСледствие: лишняя строка."}
+        self.assertFalse(s.run(model, emit=lambda _: None))
+        self.assertFalse(s.run(model, emit=lambda _: None))
+        self.assertEqual(s.last_error, "SEGMENT_COUNT_MISMATCH")
+        self.assertNotIn("Объясни причину и следствие", calls[1])
+        self.assertEqual(s.lines, [])
+
+
+
 if __name__ == "__main__":
     unittest.main()
