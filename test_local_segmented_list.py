@@ -304,6 +304,129 @@ class ExecutionTests(unittest.TestCase):
         self.assertNotIn("ИИ", str(checked["diagnostics"]))
 
 
+    def test_layout_normalizes_only_explicit_formatting(self):
+        s = session(3)
+        rows = sample(1, 3).splitlines()
+        first, second, third = [row.split(". ", 1)[1] for row in rows]
+        part, tail = second.split("содержит", 1)
+        raw = f"Список:\n**1.** {first}\n2) {part.rstrip()}\nсодержит{tail}\n**3. {third}**"
+        logs = []
+        self.assertTrue(s.run(lambda _: (True, {"answer": raw}), emit=logs.append))
+        self.assertEqual(s.lines, rows)
+        self.assertTrue(any("actual_lines=5" in log and "numbered_rows=3" in log
+                            and "normalized=True" in log and "wrapped_lines=1" in log for log in logs))
+        self.assertTrue(verifier.verify_numbered_segment("\n".join(s.lines), 1, 3, 12)["ok"])
+
+    def test_layout_never_repairs_missing_duplicate_or_extra_numbers(self):
+        valid = sample(1, 3)
+        for raw in (valid.replace("2. ", "4. "), valid.replace("2. ", "1. "),
+                    valid + "\n" + sample(4, 4), valid.replace(sample(2, 2) + "\n", ""),
+                    valid + "\nПроизвольное пояснение.", "Важное замечание:\n" + valid):
+            with self.subTest(raw=raw):
+                projected = verifier.normalize_numbered_layout(raw, 1, 3)
+                self.assertFalse(projected["layout"]["normalized"])
+                self.assertEqual(projected["text"], raw)
+                self.assertFalse(verifier.inspect_numbered_segment(
+                    projected["text"], 1, 3, 12)["ok"])
+
+    def test_layout_does_not_join_after_completed_row_or_blank(self):
+        valid = sample(1, 2)
+        for raw in (valid + "\nдополнительные слова.",
+                    valid.replace("содержит", "\n\nсодержит", 1),
+                    valid.replace("содержит", "\nОтдельное пояснение содержит", 1)):
+            self.assertFalse(verifier.normalize_numbered_layout(raw, 1, 2)["layout"]["normalized"])
+
+    def test_layout_diagnostics_and_retry_use_counts_not_rejected_prose(self):
+        s = session(5)
+        calls, logs = [], []
+        raw = "НЕИЗВЕСТНЫЙ ЗАГОЛОВОК\n" + sample(1, 5)
+        def model(prompt):
+            calls.append(prompt)
+            return (True, {"answer": raw}) if len(calls) == 1 else good(prompt)
+        self.assertFalse(s.run(model, emit=logs.append))
+        self.assertEqual(s.last_error, "SEGMENT_COUNT_MISMATCH")
+        self.assertEqual(s.staged, {})
+        self.assertTrue(any("expected_rows=5" in log and "actual_lines=6" in log
+                            and "numbered_rows=5" in log for log in logs))
+        self.assertTrue(all("НЕИЗВЕСТНЫЙ" not in log for log in logs))
+        self.assertIn(raw, s.rejected_report())
+        self.assertTrue(s.run(model, emit=logs.append))
+        self.assertIn("было 5 пунктов и 6 строк вместо 5", calls[1])
+        self.assertIn("Сейчас ровно 2 строк", calls[1])
+        self.assertNotIn("НЕИЗВЕСТНЫЙ", calls[1])
+        self.assertEqual(s.last_rejected, None)
+
+    def test_normalized_rows_still_require_original_minimum_and_unique_text(self):
+        s = session(2)
+        raw = "Ответ:\n**1.** Короткий ответ.\n2) " + sample(2, 2).split(". ", 1)[1]
+        self.assertFalse(s.run(lambda _: (True, {"answer": raw}), emit=lambda _: None))
+        self.assertEqual(s.last_error, "SEGMENT_WORD_COUNT_TOO_LOW")
+        self.assertEqual(set(s.staged), {2})
+        self.assertEqual(s.repair_sources, {1: "Короткий ответ."})
+        self.assertEqual(s.lines, [])
+        body = sample(1, 1).split(". ", 1)[1]
+        raw = f"1) {body}\n**2.** {body}"
+        projected = verifier.normalize_numbered_layout(raw, 1, 2)
+        self.assertEqual(verifier.inspect_numbered_segment(
+            projected["text"], 1, 2, 12)["error"], "SEGMENT_DUPLICATE_SENTENCE")
+
+    def test_layout_retry_compacts_feedback_before_generation(self):
+        s = session(5)
+        self.assertFalse(s.run(lambda _: (True, {"answer": "Лишняя строка\n" + sample(1, 5)}),
+                               emit=lambda _: None))
+        calls = []
+        def model(prompt):
+            calls.append(prompt)
+            if len(calls) == 1:
+                return False, {"error": "LOCAL_CONTEXT_BUDGET_EXCEEDED", "http_attempts": 0,
+                               "local_context": {"source": "server_template"}}
+            return good(prompt)
+        self.assertTrue(s.run(model, emit=lambda _: None))
+        self.assertLess(len(calls[1]), len(calls[0]))
+        self.assertIn("Было строк: 6, ожидалось: 5", calls[1])
+        self.assertIn("минимум 12", calls[1])
+        self.assertTrue(all(attempts == 2 for attempts in s.item_attempts.values()))
+
+
+    def test_rejected_view_is_bounded_and_terminal_safe(self):
+        s = session(1)
+        raw = "\x1b[31m" + "а" * (lists.MAX_REJECTED_CHARS + 20) + "\u202e"
+        logs = []
+        self.assertFalse(s.run(lambda _: (True, {"answer": raw}), emit=logs.append))
+        self.assertEqual(s.last_error, "INVALID_SEGMENT_TEXT")
+        self.assertEqual(len(s.last_rejected["text"]), lists.MAX_REJECTED_CHARS)
+        report = s.rejected_report()
+        self.assertNotIn("\x1b", report)
+        self.assertIn(r"\x1b", report)
+        self.assertIn("6000 символов", report)
+        self.assertTrue(all(raw[:100] not in log for log in logs))
+        self.assertNotIn("аааааа", repr(s))
+        self.assertEqual(lists.command_intent("Покажи отклонённый ответ"), "rejected")
+        self.assertEqual(lists.command_intent("Покажи отклоненный ответ."), "rejected")
+        self.assertIsNone(lists.command_intent("Покажи отклонённый ответ и отправь его"))
+
+    def test_rejected_view_only_same_manual_local_chat_no_dispatch_or_writes(self):
+        s = session(1)
+        raw = "НЕПРОВЕРЕННЫЙ ТЕКСТ"
+        self.assertFalse(s.run(lambda _: (True, {"answer": raw}), emit=lambda _: None))
+        with patch.dict(brain.state, LOCK), \
+                patch.object(brain, "ACTIVE_MODE", "conversation"), \
+                patch.object(brain, "controller_execute") as execute, \
+                patch.object(brain.chat_system, "save_chat") as save, \
+                patch.object(brain.task_manager, "create_task") as task, \
+                patch("builtins.print") as output:
+            self.assertFalse(brain.show_local_list_rejected(s, "chat-b"))
+            self.assertNotIn(raw, str(output.call_args))
+            self.assertTrue(brain.show_local_list_rejected(s, "chat-a"))
+            self.assertIn(raw, str(output.call_args))
+            with patch.dict(brain.state, {"model_lock_layer": "API"}):
+                self.assertFalse(brain.show_local_list_rejected(s, "chat-a"))
+                self.assertNotIn(raw, str(output.call_args))
+            execute.assert_not_called()
+            save.assert_not_called()
+            task.assert_not_called()
+
+
     def test_same_chat_and_manual_model_required(self):
         s = session()
         self.assertTrue(s.matches("chat-a", LOCK))

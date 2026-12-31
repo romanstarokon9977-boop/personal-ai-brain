@@ -3776,11 +3776,22 @@ def run_local_numbered_list(session, chat_id, chat_domain="general"):
         print("\n".join(session.lines))
     if not ok:
         print("⚠ Список не завершён: " + str(session.last_error))
+        if session.last_rejected is not None:
+            print("Просмотр локального отклонённого текста: Покажи отклонённый ответ")
         if session.can_resume:
             print("Повторить только непроверенные пункты: " + local_segmented_list.RESUME)
     else:
         print("Структура проверена; фактическая точность не подтверждена. В историю и память не записано.")
     return ok
+
+
+def show_local_list_rejected(session, chat_id):
+    """Read-only terminal view, scoped to the originating manual LOCAL session."""
+    if session is None or not session.matches(chat_id, state) or ACTIVE_MODE != "conversation":
+        print("Нет доступного отклонённого ответа LOCAL в этом чате.")
+        return False
+    print(session.rejected_report())
+    return session.last_rejected is not None
 
 
 def main():
@@ -4101,6 +4112,8 @@ def main():
                 print("LOCAL: временный список отменён.")
             elif _list_action == "status":
                 print(_numbered_session.status())
+            elif _list_action == "rejected":
+                show_local_list_rejected(_numbered_session, _active_chat_id)
             else:
                 run_local_numbered_list(_numbered_session, _active_chat_id, _active_chat_domain)
             continue
