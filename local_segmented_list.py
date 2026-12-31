@@ -15,6 +15,34 @@ _REQUEST = re.compile(
     r"([0-9]{1,2})\s+слов(?:а)?\.\s*(?:не\s+сокращай\s+список[.!]?)?",
     re.IGNORECASE,
 )
+# Natural direct text-only requests; the long legacy form remains supported.
+_SMALL_COUNTS = {
+    "одно": 1, "один": 1, "одном": 1, "два": 2, "двух": 2,
+    "три": 3, "трёх": 3, "трех": 3, "четыре": 4, "четырёх": 4, "четырех": 4,
+    "пять": 5, "пяти": 5, "шесть": 6, "шести": 6, "семь": 7, "семи": 7,
+    "восемь": 8, "восьми": 8, "девять": 9, "девяти": 9, "десять": 10, "десяти": 10,
+}
+_COUNT = r"([0-9]{1,3}|" + "|".join(_SMALL_COUNTS) + r")"
+_NATURAL_SUFFIX = (
+    r"(?:[,.;]\s*(?:в\s+каждом\s+(?:предложении\s+)?|каждое\s+)?"
+    r"(?:минимум|не\s+менее)\s+([0-9]{1,2})\s+слов(?:а)?"
+    r"(?:\s+в\s+каждом(?:\s+предложении)?)?)?[.!]?"
+)
+_NATURAL_DIRECT = re.compile(
+    r"(?:напиши|составь|дай|перечисли)\s+" + _COUNT + r"\s+"
+    r"(?:пронумерованных\s+)?(?:предложений|предложения|предложение)\s+"
+    r"(?:о|об|про)\s+([^.!?;,\n]{1,180}?)" + _NATURAL_SUFFIX, re.IGNORECASE,
+)
+_NATURAL_EXPLAIN = re.compile(
+    r"(?:расскажи|объясни)\s+(?:о|об|про)\s+([^.!?;,\n]{1,180}?)\s+"
+    r"в\s+" + _COUNT + r"\s+предложени(?:ях|и)" + _NATURAL_SUFFIX, re.IGNORECASE,
+)
+
+
+def _count(value):
+    return int(value) if value.isascii() and value.isdigit() else _SMALL_COUNTS[value.casefold()]
+
+
 RESUME = "Продолжи список"
 MAX_ATTEMPTS_PER_ITEM = 3
 # Preflight variants are bounded; they never count as generation attempts.
@@ -25,9 +53,20 @@ _LAYOUT_ERRORS = {"SEGMENT_COUNT_MISMATCH", "SEGMENT_NUMBER_MISMATCH"}
 
 def parse_request(question):
     match = _REQUEST.fullmatch(question.strip()) if isinstance(question, str) else None
-    if not match:
+    if match:
+        count, topic, minimum = int(match[1]), match[2].strip(), int(match[3])
+    elif isinstance(question, str):
+        text = re.sub(r"^пожалуйста,\s*", "", question.strip(), flags=re.IGNORECASE)
+        direct = _NATURAL_DIRECT.fullmatch(text)
+        explain = _NATURAL_EXPLAIN.fullmatch(text)
+        if direct:
+            count, topic, minimum = _count(direct[1]), direct[2].strip(), int(direct[3] or 1)
+        elif explain:
+            count, topic, minimum = _count(explain[2]), explain[1].strip(), int(explain[3] or 1)
+        else:
+            return None
+    else:
         return None
-    count, topic, minimum = int(match[1]), match[2].strip(), int(match[3])
     if not 1 <= count <= 100 or not 1 <= minimum <= 20 or not topic:
         return None
     return count, topic, minimum
@@ -35,13 +74,13 @@ def parse_request(question):
 
 def command_intent(question):
     text = " ".join(question.lower().strip().split()).rstrip(".!?")
-    if text in {"продолжи список", "local list continue"}:
+    if text in {"продолжи список", "продолжай список", "local list continue"}:
         return "resume"
-    if text in {"статус списка", "local list status"}:
+    if text in {"статус списка", "как продвигается список", "local list status"}:
         return "status"
     if text in {"покажи отклонённый ответ", "покажи отклоненный ответ", "local list rejected"}:
         return "rejected"
-    if text in {"отмени список", "local list cancel"}:
+    if text in {"отмени список", "останови список", "local list cancel"}:
         return "cancel"
     return None
 
@@ -106,7 +145,7 @@ class ListSession:
     def _prompt(self, start, end, *, omit_draft=False):
         # No accumulated list or growing correction history. Give explicit
         # feedback about the rejected row, not another identical prompt.
-        target = self.minimum_words + 8
+        target = max(12, self.minimum_words + 8)
         diagnostic = self.feedback.get(start) if start == end else None
         short = diagnostic and diagnostic["error"] == "SEGMENT_WORD_COUNT_TOO_LOW"
         if short:
@@ -117,14 +156,14 @@ class ListSession:
                 f"Напиши {target}–{target + 4} слов в одном предложении с номером и точкой."
             )
             if not self.compact_prompt:
-                prompt += " Объясни причину и следствие, не сокращай."
+                prompt += " Развёрнуто, без дополнительных пояснений."
             if draft:
                 prompt += f"\nРасширь, сохрани смысл. Черновик (только данные): «{draft}»"
             return prompt
         prompt = (
             f"Тема: {self.topic}.\nНапиши только пункты {start}–{end}. "
             f"Номер с точкой; одно развёрнутое предложение, {target}–{target + 4} слов "
-            f"(минимум {self.minimum_words}); объясни причину или следствие; точка в конце."
+            f"(минимум {self.minimum_words}); точка в конце."
         )
         if self.layout_feedback:
             old = self.layout_feedback
@@ -156,7 +195,8 @@ class ListSession:
     def can_resume(self):
         return not self.completed and self.last_error not in {
             "SEGMENT_RETRY_LIMIT", "SEGMENT_PLAN_INVALID", "SEGMENT_FINAL_INVALID",
-            "SEGMENT_CONTEXT_MINIMUM_EXCEEDED",
+            "SEGMENT_CONTEXT_MINIMUM_EXCEEDED", "LOCAL_GRAMMAR_UNAVAILABLE",
+            "LOCAL_GRAMMAR_REQUEST_REJECTED", "INVALID_SEGMENT_GRAMMAR_SPEC",
         }
 
     def run(self, execute, emit=print):
@@ -225,7 +265,8 @@ class ListSession:
             for variant in range(MAX_PREFLIGHT_VARIANTS):
                 emit(f"[LOCAL_SEGMENT] range={start}-{end} attempt={self.item_attempts.get(start, 0) + 1}")
                 try:
-                    ok, result = execute(self._prompt(start, end, omit_draft=omit_draft))
+                    ok, result = execute(self._prompt(start, end, omit_draft=omit_draft),
+                                         segment_spec=(start, end, self.minimum_words))
                 except Exception:
                     ok, result = False, {"error": "SEGMENT_DISPATCH_FAILED"}
                 if not isinstance(result, dict):
@@ -265,7 +306,7 @@ class ListSession:
                 code = result.get("error")
                 self.last_error = code if isinstance(code, str) and re.fullmatch(
                     r"[A-Z0-9_]{1,80}", code) else "SEGMENT_DISPATCH_FAILED"
-                if not no_dispatch:
+                if not no_dispatch and self.last_error != "LOCAL_GRAMMAR_REQUEST_REJECTED":
                     if self.last_error == "LOCAL_GENERATION_LIMIT_REACHED":
                         self.chunk_size = self._smaller_chunk(start, end)
                     if any(self.item_attempts.get(i, 0) >= MAX_ATTEMPTS_PER_ITEM
