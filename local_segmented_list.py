@@ -16,19 +16,33 @@ _REQUEST = re.compile(
     re.IGNORECASE,
 )
 # Natural direct text-only requests; the long legacy form remains supported.
+_SMALL_COUNTS = {
+    "одно": 1, "один": 1, "одном": 1, "два": 2, "двух": 2,
+    "три": 3, "трёх": 3, "трех": 3, "четыре": 4, "четырёх": 4, "четырех": 4,
+    "пять": 5, "пяти": 5, "шесть": 6, "шести": 6, "семь": 7, "семи": 7,
+    "восемь": 8, "восьми": 8, "девять": 9, "девяти": 9, "десять": 10, "десяти": 10,
+}
+_COUNT = r"([0-9]{1,3}|" + "|".join(_SMALL_COUNTS) + r")"
 _NATURAL_SUFFIX = (
-    r"(?:[,.;]\s*(?:минимум|не\s+менее|по)\s+([0-9]{1,2})\s+слов(?:а)?"
+    r"(?:[,.;]\s*(?:в\s+каждом\s+(?:предложении\s+)?|каждое\s+)?"
+    r"(?:минимум|не\s+менее)\s+([0-9]{1,2})\s+слов(?:а)?"
     r"(?:\s+в\s+каждом(?:\s+предложении)?)?)?[.!]?"
 )
 _NATURAL_DIRECT = re.compile(
-    r"(?:напиши|составь|дай|перечисли)\s+([0-9]{1,3})\s+"
+    r"(?:напиши|составь|дай|перечисли)\s+" + _COUNT + r"\s+"
     r"(?:пронумерованных\s+)?(?:предложений|предложения|предложение)\s+"
     r"(?:о|об|про)\s+([^.!?;,\n]{1,180}?)" + _NATURAL_SUFFIX, re.IGNORECASE,
 )
 _NATURAL_EXPLAIN = re.compile(
     r"(?:расскажи|объясни)\s+(?:о|об|про)\s+([^.!?;,\n]{1,180}?)\s+"
-    r"в\s+([0-9]{1,3})\s+предложени(?:ях|и)" + _NATURAL_SUFFIX, re.IGNORECASE,
+    r"в\s+" + _COUNT + r"\s+предложени(?:ях|и)" + _NATURAL_SUFFIX, re.IGNORECASE,
 )
+
+
+def _count(value):
+    return int(value) if value.isascii() and value.isdigit() else _SMALL_COUNTS[value.casefold()]
+
+
 RESUME = "Продолжи список"
 MAX_ATTEMPTS_PER_ITEM = 3
 # Preflight variants are bounded; they never count as generation attempts.
@@ -42,13 +56,13 @@ def parse_request(question):
     if match:
         count, topic, minimum = int(match[1]), match[2].strip(), int(match[3])
     elif isinstance(question, str):
-        text = question.strip()
+        text = re.sub(r"^пожалуйста,\s*", "", question.strip(), flags=re.IGNORECASE)
         direct = _NATURAL_DIRECT.fullmatch(text)
         explain = _NATURAL_EXPLAIN.fullmatch(text)
         if direct:
-            count, topic, minimum = int(direct[1]), direct[2].strip(), int(direct[3] or 1)
+            count, topic, minimum = _count(direct[1]), direct[2].strip(), int(direct[3] or 1)
         elif explain:
-            count, topic, minimum = int(explain[2]), explain[1].strip(), int(explain[3] or 1)
+            count, topic, minimum = _count(explain[2]), explain[1].strip(), int(explain[3] or 1)
         else:
             return None
     else:
