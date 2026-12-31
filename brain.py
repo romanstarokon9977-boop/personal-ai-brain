@@ -84,6 +84,7 @@ import local_context_runtime
 import local_generation_policy
 import local_continuation
 import local_segmented_list
+import local_list_grammar
 import architecture_recall
 from memory.memory_core import read_architecture_records, MemoryReadError
 import local_kv_cache
@@ -3762,11 +3763,16 @@ def run_local_numbered_list(session, chat_id, chat_domain="general"):
     base = [{"role": "system", "content": moral_core.build_system_instruction(
         moral_core.BASE_SYSTEM_INSTRUCTION)}]
     base.extend(_build_private_context_messages("LOCAL", session.goal, chat_domain, chat_id))
-    def execute(prompt):
+    grammar_confirmed = False
+    def execute(prompt, *, segment_spec):
+        nonlocal grammar_confirmed
         if not session.matches(chat_id, state):
             return False, {"error": "LOCAL_SEGMENT_ROUTE_BLOCKED", "http_attempts": 0}
         ok, result = controller_execute(route, base + [{"role": "user", "content": prompt}],
-                                        segmented=True)
+                                        segmented=True, segment_spec=segment_spec,
+                                        probe_grammar=not grammar_confirmed)
+        if ok or (isinstance(result, dict) and result.get("http_attempts", 0) > 0):
+            grammar_confirmed = True
         if ok and architecture_recall.unverified_local_tool_claim(result):
             return False, {"error": "LOCAL_UNVERIFIED_TOOL_CLAIM", "http_attempts": result.get("http_attempts", 1)}
         return ok, result
@@ -3776,6 +3782,10 @@ def run_local_numbered_list(session, chat_id, chat_domain="general"):
         print("\n".join(session.lines))
     if not ok:
         print("⚠ Список не завершён: " + str(session.last_error))
+        if session.last_error == "LOCAL_GRAMMAR_UNAVAILABLE":
+            print("Локальный сервер не подтвердил поддержку формата. Запрос с личным контекстом не отправлен.")
+        elif session.last_error == "LOCAL_GRAMMAR_REQUEST_REJECTED":
+            print("Локальный сервер отклонил запрос с грамматикой. Без неё повтор не выполнялся.")
         if session.last_rejected is not None:
             print("Просмотр локального отклонённого текста: Покажи отклонённый ответ")
         if session.can_resume:
@@ -5781,6 +5791,11 @@ def ask_local_model(service, messages, tools=None):
             for config in LOCAL_SERVER_CONFIGS.values())):
         return False, {"error": "LOCAL_CONTINUATION_ROUTE_BLOCKED", "time": 0.0,
                        "http_attempts": 0}
+    if segmented:
+        spec = budget.get("segment_spec")
+        if not local_list_grammar.valid_spec(spec):
+            return False, {"error": "INVALID_SEGMENT_GRAMMAR_SPEC", "http_attempts": 0}
+        payload["grammar"] = local_list_grammar.build(spec)
     if budget and not tools:
         preflight = local_context_runtime.check_budget(service, messages, budget)
         print(local_context_runtime.format_preflight(preflight))
@@ -5824,6 +5839,14 @@ def ask_local_model(service, messages, tools=None):
         payload["max_tokens"] = generation["max_tokens"]
         read_timeout = generation["read_timeout_s"]
 
+    if segmented:
+        if budget.get("probe_grammar", True):
+            supported = local_list_grammar.probe(service)
+            print(f"  [LOCAL_GRAMMAR] probe_pass={supported}")
+            if not supported:
+                return False, {"error": "LOCAL_GRAMMAR_UNAVAILABLE", "http_attempts": 0}
+        print(f"  [LOCAL_GRAMMAR] requested=True range={spec[0]}-{spec[1]} minimum_words={spec[2]}")
+
     started = time.time()
 
     response = None
@@ -5866,8 +5889,9 @@ def ask_local_model(service, messages, tools=None):
 
     if response.status_code != 200:
         return False, {
-            "error": f"LOCAL_HTTP_{response.status_code}",
-            "time": elapsed,
+            "error": ("LOCAL_GRAMMAR_REQUEST_REJECTED" if segmented and response.status_code in (400, 422)
+                      else f"LOCAL_HTTP_{response.status_code}"),
+            "time": elapsed, "http_attempts": attempt + 1,
         }
 
     try:
@@ -6353,7 +6377,8 @@ def _specialized_status_model_context(route, messages, tools):
     ]
 
 
-def controller_execute(route, messages, tools=None, *, continuation=False, segmented=False):
+def controller_execute(route, messages, tools=None, *, continuation=False, segmented=False,
+                       segment_spec=None, probe_grammar=True):
     if not route:
         return False, {
             "error": "NO_MODEL_SELECTED",
@@ -6368,6 +6393,8 @@ def controller_execute(route, messages, tools=None, *, continuation=False, segme
         }
     if offline_mode.is_enabled() and layer != "LOCAL":
         return False, {"error": "OFFLINE_REMOTE_BLOCKED"}
+    if (segmented and not local_list_grammar.valid_spec(segment_spec)) or (not segmented and segment_spec is not None):
+        return False, {"error": "INVALID_SEGMENT_GRAMMAR_SPEC", "http_attempts": 0}
     if segmented and (continuation or ACTIVE_MODE != "conversation"
                       or state.get("model_lock_type") != "MANUAL"):
         return False, {"error": "LOCAL_SEGMENT_ROUTE_BLOCKED", "http_attempts": 0}
@@ -6490,6 +6517,7 @@ def controller_execute(route, messages, tools=None, *, continuation=False, segme
             "window": config["ctx_size"], "char_fits": False,
             "context_chars": sum(len(str(m.get("content", ""))) for m in local_messages),
             "safe_budget": 0, "continuation": continuation, "segmented": segmented,
+            **({"segment_spec": segment_spec, "probe_grammar": probe_grammar} if segmented else {}),
         }}
         return PROVIDER_REGISTRY.execute(
             "LOCAL", model_id, local_messages, tools=None, service=service
