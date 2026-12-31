@@ -9,6 +9,7 @@ import brain
 import planner
 import verifier
 import local_segmented_list as lists
+import local_list_grammar as grammar
 import local_context_runtime as context
 
 QUESTION = ("Напиши 100 пронумерованных предложений о принципах работы искусственного интеллекта. "
@@ -24,7 +25,7 @@ def session(count=100):
     return lists.ListSession.create("chat-a", "qwen3", QUESTION, (count, "ИИ", 12))
 
 
-def good(prompt):
+def good(prompt, **kwargs):
     m = re.search(r"только пункты (\d+)–(\d+)", prompt)
     return True, {"answer": sample(int(m[1]), int(m[2]))}
 
@@ -70,7 +71,7 @@ class ExecutionTests(unittest.TestCase):
     def test_full_100_items_bounded_prompts_and_final_verification(self):
         s = session()
         prompts = []
-        def run(prompt):
+        def run(prompt, **kwargs):
             prompts.append(prompt)
             return good(prompt)
         self.assertTrue(s.run(run, emit=lambda _: None))
@@ -85,7 +86,7 @@ class ExecutionTests(unittest.TestCase):
     def test_pause_resume_keeps_only_verified_prefix(self):
         s = session(23)
         prompts = []
-        def fail_second(prompt):
+        def fail_second(prompt, **kwargs):
             prompts.append(prompt)
             if len(prompts) == 2:
                 return False, {"error": "LOCAL_GENERATION_LIMIT_REACHED", "local_partial_answer": sample(11, 14)}
@@ -101,7 +102,7 @@ class ExecutionTests(unittest.TestCase):
     def test_retry_limit_and_failed_format_never_complete(self):
         s = session(23)
         calls = []
-        def bad(prompt):
+        def bad(prompt, **kwargs):
             calls.append(prompt)
             return True, {"answer": "1. Слишком коротко."}
         for _ in range(3):
@@ -118,7 +119,7 @@ class ExecutionTests(unittest.TestCase):
     def test_selective_repair_retains_correct_rows_and_diagnostics(self):
         s = session(23)
         calls, logs = [], []
-        def model(prompt):
+        def model(prompt, **kwargs):
             calls.append(prompt)
             if len(calls) == 2:
                 rows = sample(11, 20).splitlines()
@@ -143,7 +144,7 @@ class ExecutionTests(unittest.TestCase):
     def test_real_preflight_failure_does_not_consume_generation_attempt(self):
         s = session(23)
         calls, logs = [], []
-        def model(prompt):
+        def model(prompt, **kwargs):
             calls.append(prompt)
             if len(calls) == 2:
                 return False, {"error": "LOCAL_CONTEXT_BUDGET_EXCEEDED", "http_attempts": 0,
@@ -162,7 +163,7 @@ class ExecutionTests(unittest.TestCase):
     def test_preflight_shrinks_to_one_and_never_spends_attempts(self):
         s = session(21)
         calls = []
-        def model(prompt):
+        def model(prompt, **kwargs):
             calls.append(prompt)
             m = re.search(r"только пункты (\d+)–(\d+)", prompt)
             if m[1] != m[2]:
@@ -178,7 +179,7 @@ class ExecutionTests(unittest.TestCase):
     def test_minimum_preflight_failure_is_bounded(self):
         s = session(21)
         calls = []
-        def model(prompt):
+        def model(prompt, **kwargs):
             calls.append(prompt)
             return False, {"error": "LOCAL_CONTEXT_BUDGET_EXCEEDED", "http_attempts": 0,
                 "local_context": {"source": "server_template"}}
@@ -208,7 +209,7 @@ class ExecutionTests(unittest.TestCase):
     def test_ambiguous_numbering_cannot_stage_any_rows(self):
         s = session(21)
         text = sample(1, 10).replace("10. ", "11. ")
-        self.assertFalse(s.run(lambda _: (True, {"answer": text}), emit=lambda _: None))
+        self.assertFalse(s.run(lambda _, **kwargs: (True, {"answer": text}), emit=lambda _: None))
         self.assertEqual(s.last_error, "SEGMENT_NUMBER_MISMATCH")
         self.assertEqual(s.staged, {})
         self.assertEqual(s.lines, [])
@@ -232,7 +233,7 @@ class ExecutionTests(unittest.TestCase):
         draft = "ИИ анализирует информацию и находит закономерности в больших массивах данных."
         self.assertEqual(len(verifier._NUMBERED_WORD.findall(draft)), 10)
         calls, logs = [], []
-        def model(prompt):
+        def model(prompt, **kwargs):
             calls.append(prompt)
             if len(calls) == 1:
                 rows = sample(1, 5).splitlines()
@@ -256,9 +257,9 @@ class ExecutionTests(unittest.TestCase):
     def test_draft_is_omitted_only_after_measured_compact_failure(self):
         s = session(1)
         draft = "ИИ анализирует данные."
-        self.assertFalse(s.run(lambda _: (True, {"answer": "1. " + draft}), emit=lambda _: None))
+        self.assertFalse(s.run(lambda _, **kwargs: (True, {"answer": "1. " + draft}), emit=lambda _: None))
         calls, logs = [], []
-        def model(prompt):
+        def model(prompt, **kwargs):
             calls.append(prompt)
             if draft in prompt:
                 return False, {"error": "LOCAL_CONTEXT_BUDGET_EXCEEDED", "http_attempts": 0,
@@ -279,7 +280,7 @@ class ExecutionTests(unittest.TestCase):
         s = session(1)
         calls = []
         drafts = ["ИИ анализирует данные.", "Модели обнаруживают сложные закономерности."]
-        def model(prompt):
+        def model(prompt, **kwargs):
             calls.append(prompt)
             return True, {"answer": "1. " + drafts[min(len(calls) - 1, 1)]}
         for _ in range(4):
@@ -311,7 +312,7 @@ class ExecutionTests(unittest.TestCase):
         part, tail = second.split("содержит", 1)
         raw = f"Список:\n**1.** {first}\n2) {part.rstrip()}\nсодержит{tail}\n**3. {third}**"
         logs = []
-        self.assertTrue(s.run(lambda _: (True, {"answer": raw}), emit=logs.append))
+        self.assertTrue(s.run(lambda _, **kwargs: (True, {"answer": raw}), emit=logs.append))
         self.assertEqual(s.lines, rows)
         self.assertTrue(any("actual_lines=5" in log and "numbered_rows=3" in log
                             and "normalized=True" in log and "wrapped_lines=1" in log for log in logs))
@@ -340,7 +341,7 @@ class ExecutionTests(unittest.TestCase):
         s = session(5)
         calls, logs = [], []
         raw = "НЕИЗВЕСТНЫЙ ЗАГОЛОВОК\n" + sample(1, 5)
-        def model(prompt):
+        def model(prompt, **kwargs):
             calls.append(prompt)
             return (True, {"answer": raw}) if len(calls) == 1 else good(prompt)
         self.assertFalse(s.run(model, emit=logs.append))
@@ -359,7 +360,7 @@ class ExecutionTests(unittest.TestCase):
     def test_normalized_rows_still_require_original_minimum_and_unique_text(self):
         s = session(2)
         raw = "Ответ:\n**1.** Короткий ответ.\n2) " + sample(2, 2).split(". ", 1)[1]
-        self.assertFalse(s.run(lambda _: (True, {"answer": raw}), emit=lambda _: None))
+        self.assertFalse(s.run(lambda _, **kwargs: (True, {"answer": raw}), emit=lambda _: None))
         self.assertEqual(s.last_error, "SEGMENT_WORD_COUNT_TOO_LOW")
         self.assertEqual(set(s.staged), {2})
         self.assertEqual(s.repair_sources, {1: "Короткий ответ."})
@@ -372,10 +373,10 @@ class ExecutionTests(unittest.TestCase):
 
     def test_layout_retry_compacts_feedback_before_generation(self):
         s = session(5)
-        self.assertFalse(s.run(lambda _: (True, {"answer": "Лишняя строка\n" + sample(1, 5)}),
+        self.assertFalse(s.run(lambda _, **kwargs: (True, {"answer": "Лишняя строка\n" + sample(1, 5)}),
                                emit=lambda _: None))
         calls = []
-        def model(prompt):
+        def model(prompt, **kwargs):
             calls.append(prompt)
             if len(calls) == 1:
                 return False, {"error": "LOCAL_CONTEXT_BUDGET_EXCEEDED", "http_attempts": 0,
@@ -392,7 +393,7 @@ class ExecutionTests(unittest.TestCase):
         s = session(1)
         raw = "\x1b[31m" + "а" * (lists.MAX_REJECTED_CHARS + 20) + "\u202e"
         logs = []
-        self.assertFalse(s.run(lambda _: (True, {"answer": raw}), emit=logs.append))
+        self.assertFalse(s.run(lambda _, **kwargs: (True, {"answer": raw}), emit=logs.append))
         self.assertEqual(s.last_error, "INVALID_SEGMENT_TEXT")
         self.assertEqual(len(s.last_rejected["text"]), lists.MAX_REJECTED_CHARS)
         report = s.rejected_report()
@@ -408,7 +409,7 @@ class ExecutionTests(unittest.TestCase):
     def test_rejected_view_only_same_manual_local_chat_no_dispatch_or_writes(self):
         s = session(1)
         raw = "НЕПРОВЕРЕННЫЙ ТЕКСТ"
-        self.assertFalse(s.run(lambda _: (True, {"answer": raw}), emit=lambda _: None))
+        self.assertFalse(s.run(lambda _, **kwargs: (True, {"answer": raw}), emit=lambda _: None))
         with patch.dict(brain.state, LOCK), \
                 patch.object(brain, "ACTIVE_MODE", "conversation"), \
                 patch.object(brain, "controller_execute") as execute, \
@@ -437,9 +438,12 @@ class ExecutionTests(unittest.TestCase):
 
     def test_brain_handler_does_not_save_or_route_external(self):
         s = session(23)
+        calls = []
         def dispatch(route, msgs, **kwargs):
             self.assertEqual(route, {"model": "qwen3", "layer": "LOCAL"})
-            self.assertEqual(kwargs, {"segmented": True})
+            self.assertTrue(kwargs["segmented"])
+            self.assertEqual(kwargs["probe_grammar"], len(calls) == 0)
+            calls.append(kwargs["segment_spec"])
             return good(msgs[-1]["content"])
         with patch.dict(brain.state, LOCK), \
                 patch.object(brain, "ACTIVE_MODE", "conversation"), \
@@ -464,7 +468,7 @@ class DispatchTests(unittest.TestCase):
     def test_segment_measured_loopback_and_single_post(self):
         service = {**brain.LOCAL_MODEL_SERVICES["qwen3"], "_local_context_budget": {
             "window": 4096, "char_fits": False, "context_chars": 1000, "safe_budget": 0,
-            "segmented": True,
+            "segmented": True, "segment_spec": (1, 10, 12), "probe_grammar": False,
         }}
         msgs = [{"role": "user", "content": "Напиши пункты 1–10"}]
         response = MagicMock(status_code=200)
@@ -488,7 +492,7 @@ class DispatchTests(unittest.TestCase):
     def test_segment_unmeasured_fails_closed(self):
         service = {**brain.LOCAL_MODEL_SERVICES["qwen3"], "_local_context_budget": {
             "window": 4096, "char_fits": False, "context_chars": 1000, "safe_budget": 0,
-            "segmented": True,
+            "segmented": True, "segment_spec": (1, 10, 12), "probe_grammar": False,
         }}
         with patch.object(context, "count_prompt_tokens", return_value=None), \
                 patch.object(brain.requests, "Session") as factory:
@@ -509,7 +513,7 @@ class DispatchTests(unittest.TestCase):
                 patch.object(brain.PROVIDER_REGISTRY, "execute", return_value=(True, {"answer": "ok"})) as execute:
             health = factory.return_value.__enter__.return_value
             health.get.return_value.status_code = 200
-            ok, _ = brain.controller_execute({"layer": "LOCAL", "model": "qwen3"}, msgs, segmented=True)
+            ok, _ = brain.controller_execute({"layer": "LOCAL", "model": "qwen3"}, msgs, segmented=True, segment_spec=(1, 10, 12))
             self.assertTrue(ok)
             self.assertFalse(health.trust_env)
             self.assertFalse(health.get.call_args.kwargs["allow_redirects"])
@@ -526,10 +530,10 @@ class DispatchTests(unittest.TestCase):
                 patch.object(brain, "ACTIVE_MODE", "conversation"), \
                 patch.object(brain.PROVIDER_REGISTRY, "execute") as execute:
             msgs = [{"role": "user", "content": "test"}]
-            self.assertFalse(brain.controller_execute({"layer": "API", "model": "cloud"}, msgs, segmented=True)[0])
-            self.assertFalse(brain.controller_execute({"layer": "LOCAL", "model": "qwen3"}, msgs, tools=[{}], segmented=True)[0])
+            self.assertFalse(brain.controller_execute({"layer": "API", "model": "cloud"}, msgs, segmented=True, segment_spec=(1, 10, 12))[0])
+            self.assertFalse(brain.controller_execute({"layer": "LOCAL", "model": "qwen3"}, msgs, tools=[{}], segmented=True, segment_spec=(1, 10, 12))[0])
             with patch.dict(brain.state, {"model_lock_type": "AUTO"}):
-                self.assertFalse(brain.controller_execute({"layer": "LOCAL", "model": "qwen3"}, msgs, segmented=True)[0])
+                self.assertFalse(brain.controller_execute({"layer": "LOCAL", "model": "qwen3"}, msgs, segmented=True, segment_spec=(1, 10, 12))[0])
             execute.assert_not_called()
 
 
