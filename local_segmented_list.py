@@ -105,15 +105,30 @@ def generation_topic(topic):
     return topic
 
 
-def command_intent(question):
+def command_intent(question, *, active=False):
     text = " ".join(question.lower().strip().split()).rstrip(".!?")
+    if active:
+        general = {
+            "приостанови выполнение": "pause", "поставь на паузу": "pause",
+            "продолжай выполнение": "resume", "продолжи выполнение": "resume",
+            "сколько осталось": "status", "покажи результат на данный момент": "partial",
+            "останови выполнение": "stop",
+        }
+        if text in general:
+            return general[text]
     if text in {"продолжи список", "продолжай список", "local list continue"}:
         return "resume"
     if text in {"статус списка", "как продвигается список", "local list status"}:
         return "status"
     if text in {"покажи отклонённый ответ", "покажи отклоненный ответ", "local list rejected"}:
         return "rejected"
-    if text in {"отмени список", "останови список", "local list cancel"}:
+    if text in {"приостанови список", "пауза списка", "local list pause"}:
+        return "pause"
+    if text in {"покажи текущий список", "покажи частичный результат", "local list partial"}:
+        return "partial"
+    if text in {"останови список", "local list stop"}:
+        return "stop"
+    if text in {"отмени список", "local list cancel"}:
         return "cancel"
     return None
 
@@ -149,6 +164,7 @@ class ListSession:
     review_unresolved: int = 0
     language_checked: int = 0
     language_warnings: set = field(default_factory=set)
+    control_request: str | None = None
 
     @property
     def reviewed_count(self):
@@ -170,9 +186,48 @@ class ListSession:
                 and state.get("model_lock_type") == "MANUAL")
 
     def status(self):
-        return f"Проверено {len(self.lines)}/{self.count}; в текущем блоке проверено {len(self.staged)}; " + (
-            "структура завершена" if self.completed else "список не завершён"
-        )
+        checked = len(self.lines) + len(self.staged)
+        state = "структура завершена" if self.completed else "список не завершён"
+        if not self.completed:
+            if self.control_request == "stop":
+                state = "остановка запрошена" if self.last_error != "LOCAL_LIST_STOPPED" else "остановлен"
+            elif self.control_request == "pause":
+                state = "пауза запрошена" if self.last_error != "LOCAL_LIST_PAUSED" else "приостановлен"
+        return (f"Проверено {len(self.lines)}/{self.count}; в текущем блоке проверено {len(self.staged)}; "
+                f"осталось проверить {max(0, self.count - checked)}; {state}")
+
+    def partial_report(self):
+        """Only structurally accepted RAM rows; never an unfinished model response."""
+        rows = self.lines + [row["line"] for _, row in sorted(self.staged.items())]
+        return self.status() + ("\n" + "\n".join(rows) if rows else "\nПроверенных пунктов пока нет.")
+
+    def request_control(self, action):
+        if action not in {"pause", "stop"} or self.completed or self.control_request == "stop":
+            return False
+        self.control_request = action
+        return True
+
+    def resume_control(self):
+        """Resume a pause only; a stopped list cannot restart."""
+        if self.completed or self.control_request == "stop" or not self.can_resume:
+            return False
+        self.control_request = None
+        if self.last_error == "LOCAL_LIST_PAUSED":
+            self.last_error = None
+        return True
+
+    def halt_at_boundary(self):
+        """Apply control only between dispatches, after accepting completed rows."""
+        if self.completed:
+            return False
+        if self.control_request == "stop":
+            self.last_error = "LOCAL_LIST_STOPPED"
+            return True
+        if self.control_request == "pause":
+            if self.can_resume:
+                self.last_error = "LOCAL_LIST_PAUSED"
+            return True
+        return False
 
     def rejected_report(self):
         """Explicit local display only; escape control characters for terminals."""
@@ -195,6 +250,8 @@ class ListSession:
 
     def prepare_outline(self, execute, emit=print):
         """Plan once, before inference; preserve validated labels across resume."""
+        if self.halt_at_boundary():
+            return False
         if not self.needs_outline or self.outline:
             return True
         if not self.can_resume:
@@ -337,12 +394,12 @@ class ListSession:
             "SEGMENT_RETRY_LIMIT", "SEGMENT_PLAN_INVALID", "SEGMENT_FINAL_INVALID",
             "SEGMENT_CONTEXT_MINIMUM_EXCEEDED", "LOCAL_GRAMMAR_UNAVAILABLE",
             "LOCAL_GRAMMAR_REQUEST_REJECTED", "INVALID_SEGMENT_GRAMMAR_SPEC",
-            "LOCAL_OUTLINE_RETRY_LIMIT", "INVALID_LOCAL_OUTLINE_SPEC",
+            "LOCAL_OUTLINE_RETRY_LIMIT", "INVALID_LOCAL_OUTLINE_SPEC", "LOCAL_LIST_STOPPED",
         }
 
     def _review_candidate(self, inspected, previous, quality, section, block_start, review, emit):
         """Risk-triggered review, at most two requests per original block."""
-        if review is None:
+        if review is None or self.control_request is not None:
             return
         if context_scope(self.topic) != "standalone":
             self.review_skipped += 1
@@ -465,6 +522,8 @@ class ListSession:
                 emit(f"[LOCAL_SEGMENT] verified={len(self.lines)}/{self.count}")
                 continue
 
+            if self.halt_at_boundary():
+                break
             start = missing[0]
             if self.item_attempts.get(start, 0) >= MAX_ATTEMPTS_PER_ITEM:
                 self.last_error = "SEGMENT_RETRY_LIMIT"
@@ -486,6 +545,9 @@ class ListSession:
                     end = i
             omit_draft = False
             for variant in range(MAX_PREFLIGHT_VARIANTS):
+                if self.halt_at_boundary():
+                    ok, result, no_dispatch = False, {"error": self.last_error, "http_attempts": 0}, True
+                    break
                 emit(f"[LOCAL_SEGMENT] range={start}-{end} attempt={self.item_attempts.get(start, 0) + 1}")
                 try:
                     ok, result = execute(self._prompt(start, end, omit_draft=omit_draft),
@@ -599,4 +661,5 @@ class ListSession:
                 break
             self.last_error = None
 
+        self.halt_at_boundary()
         return self.completed
