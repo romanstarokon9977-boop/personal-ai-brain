@@ -23,13 +23,16 @@ def terminal_fd(stream):
     """Only canonical interactive POSIX terminals; never consume piped input."""
     try:
         import termios
+    except ImportError:
+        return None
+    try:
         if threading.current_thread() is not threading.main_thread() or not stream.isatty():
             return None
         fd = stream.fileno()
         if not termios.tcgetattr(fd)[3] & termios.ICANON:
             return None
         return fd
-    except (ImportError, AttributeError, OSError, ValueError, TypeError):
+    except (termios.error, AttributeError, OSError, ValueError, TypeError):
         return None
 
 
