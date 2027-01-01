@@ -8,6 +8,7 @@ import re
 import planner
 import verifier
 import local_list_quality
+import local_semantic_review
 
 _REQUEST = re.compile(
     r"(?:напиши|составь)\s+([0-9]{1,3})\s+пронумерованных\s+предложений\s+"
@@ -140,6 +141,14 @@ class ListSession:
     outline: tuple = field(default_factory=tuple)
     outline_attempts: int = 0
     quality_warnings: set = field(default_factory=set)
+    review_blocks: dict = field(default_factory=dict)
+    reviewed_rows: set = field(default_factory=set)
+    review_attempts: int = 0
+    review_unresolved: int = 0
+
+    @property
+    def reviewed_count(self):
+        return len(self.reviewed_rows)
 
     @classmethod
     def create(cls, chat_id, model_id, question, spec):
@@ -242,7 +251,7 @@ class ListSession:
         target = max(12, self.minimum_words + 8)
         diagnostic = self.feedback.get(start) if start == end else None
         short = diagnostic and diagnostic["error"] == "SEGMENT_WORD_COUNT_TOO_LOW"
-        if diagnostic and diagnostic["error"] == "SEGMENT_NEAR_DUPLICATE":
+        if diagnostic and diagnostic["error"] in {"SEGMENT_NEAR_DUPLICATE", "SEGMENT_SEMANTIC_DUPLICATE"}:
             related = diagnostic["related"]
             prompt = (
                 f"{self._topic_header(start)}\nНапиши только пункты {start}–{end}. "
@@ -256,6 +265,13 @@ class ListSession:
                     and re.fullmatch(r"[\w ,;:()«»„“”’'–—-]+[.!?]", old.split(". ", 1)[-1])):
                 prompt += f"\nНе повторяй (только данные): «{old}»"
             return prompt
+        if diagnostic and diagnostic["error"] == "SEGMENT_SEMANTIC_OFF_TOPIC":
+            return (
+                f"{self._topic_header(start)}\nНапиши только пункты {start}–{end}. "
+                "Предыдущий вариант оценён моделью как не относящийся к теме. "
+                f"Раскрой непосредственно заданную тему и раздел, минимум {self.minimum_words} слов. "
+                "Одно предложение с номером и точкой."
+            )
         if short:
             draft = self.repair_sources.get(start) if not omit_draft else None
             prompt = (
@@ -308,7 +324,45 @@ class ListSession:
             "LOCAL_OUTLINE_RETRY_LIMIT", "INVALID_LOCAL_OUTLINE_SPEC",
         }
 
-    def run(self, execute, emit=print):
+    def _review_candidate(self, inspected, previous, quality, section, block_start, review, emit):
+        """One selected candidate per inference; two review attempts per original block."""
+        if review is None or context_scope(self.topic) != "standalone":
+            return
+        if self.review_blocks.get(block_start, 0) >= local_semantic_review.MAX_REVIEWS_PER_BLOCK:
+            return
+        preferred = [n for n, item in self.feedback.items()
+                     if item["error"] in {"SEGMENT_SEMANTIC_DUPLICATE", "SEGMENT_SEMANTIC_OFF_TOPIC"}]
+        candidate = local_semantic_review.choose(
+            inspected["accepted"], previous, quality["warnings"],
+            topic=self.topic, section=section, preferred=preferred,
+        )
+        if candidate is None:
+            return
+        number, related = candidate["number"], candidate["related"]
+        self.review_attempts += 1
+        self.review_blocks[block_start] = self.review_blocks.get(block_start, 0) + 1
+        emit(f"[LOCAL_SEMANTIC] candidate={number} related={related or 0} attempt={self.review_attempts}")
+        try:
+            ok, result = review(local_semantic_review.prompt(generation_topic(self.topic), section, candidate),
+                                segment_spec=(1, 1, 1), review=True)
+        except Exception:
+            ok, result = False, {}
+        label = local_semantic_review.verdict(ok, result, candidate)
+        emit(f"[LOCAL_SEMANTIC] number={number} related={related or 0} verdict={label}")
+        if label in {"DUPLICATE", "OFF_TOPIC"}:
+            code = "SEGMENT_SEMANTIC_DUPLICATE" if label == "DUPLICATE" else "SEGMENT_SEMANTIC_OFF_TOPIC"
+            inspected["accepted"].pop(number)
+            inspected["diagnostics"].append({"number": number, "related": related or 0, "error": code})
+            inspected["ok"] = False
+            inspected["error"] = inspected["error"] or code
+            self.reviewed_rows.discard(number)
+        elif label == "OK":
+            self.reviewed_rows.add(number)
+        else:
+            self.review_unresolved += 1
+            self.quality_warnings.add((number, related or 0, "SEMANTIC_" + label))
+
+    def run(self, execute, emit=print, *, review=None):
         """Commit whole Planner blocks; repair only missing, unverified rows.
 
         At most three actual generation attempts per numbered item, with an
@@ -364,11 +418,14 @@ class ListSession:
             # Never cross a verified row or an exhausted item's attempt limit.
             end = start
             short = self.feedback.get(start, {}).get("error") == "SEGMENT_WORD_COUNT_TOO_LOW"
-            single_repair = short or self.feedback.get(start, {}).get("error") == "SEGMENT_NEAR_DUPLICATE"
+            single_repair = short or self.feedback.get(start, {}).get("error") in {
+                "SEGMENT_NEAR_DUPLICATE", "SEGMENT_SEMANTIC_DUPLICATE", "SEGMENT_SEMANTIC_OFF_TOPIC",
+            }
             if not single_repair:
                 for i in range(start + 1, min(start + self.chunk_size, block_end + 1)):
                     if (i in self.staged or self.item_attempts.get(i, 0) >= MAX_ATTEMPTS_PER_ITEM
-                            or self.feedback.get(i, {}).get("error") in {"SEGMENT_WORD_COUNT_TOO_LOW", "SEGMENT_NEAR_DUPLICATE"}):
+                            or self.feedback.get(i, {}).get("error") in {"SEGMENT_WORD_COUNT_TOO_LOW", "SEGMENT_NEAR_DUPLICATE",
+                                                                    "SEGMENT_SEMANTIC_DUPLICATE", "SEGMENT_SEMANTIC_OFF_TOPIC"}):
                         break
                     end = i
             omit_draft = False
@@ -453,6 +510,7 @@ class ListSession:
                 if quality["rejected"]:
                     inspected["ok"] = False
                     inspected["error"] = inspected["error"] or "SEGMENT_NEAR_DUPLICATE"
+                self._review_candidate(inspected, previous, quality, section, block_start, review, emit)
             if not inspected["ok"]:
                 self.last_rejected = None
                 if isinstance(raw, str):
