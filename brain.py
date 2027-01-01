@@ -84,6 +84,7 @@ import local_context_runtime
 import local_generation_policy
 import local_continuation
 import local_segmented_list
+import local_live_control
 import local_list_grammar
 import architecture_recall
 from memory.memory_core import read_architecture_records, MemoryReadError
@@ -3758,6 +3759,13 @@ def run_local_numbered_list(session, chat_id, chat_domain="general"):
     if not session.matches(chat_id, state) or ACTIVE_MODE != "conversation":
         print("LOCAL: список доступен только в исходном чате и с той же ручной моделью.")
         return False
+    if session.completed:
+        print(session.partial_report())
+        return True
+    if not session.resume_control():
+        print(session.status())
+        print("Этот список нельзя продолжить.")
+        return False
     route = {"model": session.model_id, "layer": "LOCAL"}
     # A self-contained topic needs no ambient memory, other chats or skills.
     # Explicit references retain the existing private retrieval route, but
@@ -3771,25 +3779,35 @@ def run_local_numbered_list(session, chat_id, chat_domain="general"):
         base.extend(_build_private_context_messages("LOCAL", session.topic, chat_domain, chat_id))
     print(f"[LOCAL_LIST_CONTEXT] scope={scope} optional_blocks={len(base) - 1}")
     grammar_confirmed = False
+    emit = lambda line: print(line, flush=True)
+    live = local_live_control.LiveInput(session, emit=emit)
+    if live.enabled:
+        emit("Управление во время генерации: «Сколько осталось?», «Приостанови выполнение», "
+             "«Продолжай выполнение», «Покажи результат на данный момент», «Останови выполнение». "
+             "Пауза и остановка — после текущего запроса.")
     def execute(prompt, *, segment_spec, outline=False, review=False):
         nonlocal grammar_confirmed
         if not session.matches(chat_id, state):
             return False, {"error": "LOCAL_SEGMENT_ROUTE_BLOCKED", "http_attempts": 0}
-        ok, result = controller_execute(route, base + [{"role": "user", "content": prompt}],
-                                        segmented=True, segment_spec=segment_spec,
-                                        probe_grammar=not grammar_confirmed,
-                                        **({"outline": True} if outline else {}), **({"review": True} if review else {}))
+        ok, result = live.call(lambda: controller_execute(
+            route, base + [{"role": "user", "content": prompt}],
+            segmented=True, segment_spec=segment_spec, probe_grammar=not grammar_confirmed,
+            **({"outline": True} if outline else {}), **({"review": True} if review else {})))
         if ok or (isinstance(result, dict) and result.get("http_attempts", 0) > 0):
             grammar_confirmed = True
         if ok and architecture_recall.unverified_local_tool_claim(result):
             return False, {"error": "LOCAL_UNVERIFIED_TOOL_CLAIM", "http_attempts": result.get("http_attempts", 1)}
         return ok, result
-    emit = lambda line: print(line, flush=True)
     ok = session.prepare_outline(execute, emit=emit) and session.run(execute, emit=emit, review=execute)
-    print(session.status())
-    if session.lines:
-        print("\n".join(session.lines))
+    session.halt_at_boundary()
+    print(session.partial_report())
     if not ok:
+        if session.last_error == "LOCAL_LIST_PAUSED":
+            print("Список приостановлен. Проверенные пункты сохранены в RAM. Продолжи выполнение.")
+            return False
+        if session.last_error == "LOCAL_LIST_STOPPED":
+            print("Список остановлен. Проверенные пункты доступны до смены задачи или выхода из Brain.")
+            return False
         print("⚠ Список не завершён: " + str(session.last_error))
         if session.last_error == "LOCAL_GRAMMAR_UNAVAILABLE":
             print("Локальный сервер не подтвердил поддержку формата. Запрос с личным контекстом не отправлен.")
@@ -4128,18 +4146,22 @@ def main():
             command = question.lower()
 
 
-        _list_action = local_segmented_list.command_intent(question)
+        _list_active = (_numbered_session is not None and not _numbered_session.completed
+                        and ACTIVE_MODE == "conversation"
+                        and _numbered_session.matches(_active_chat_id, state))
+        _list_action = local_segmented_list.command_intent(question, active=_list_active)
         if _list_action is not None:
             _pending_local_answer = None
             _previous_architecture = None
-            if _numbered_session is None or not _numbered_session.matches(_active_chat_id, state):
+            if (_numbered_session is None or ACTIVE_MODE != "conversation"
+                    or not _numbered_session.matches(_active_chat_id, state)):
                 _numbered_session = None
                 print("Нет активного LOCAL-списка в этом чате.")
             elif _list_action == "cancel":
                 _numbered_session = None
                 print("LOCAL: временный список отменён.")
-            elif _list_action == "status":
-                print(_numbered_session.status())
+            elif _list_action in {"status", "partial", "pause", "stop"}:
+                local_live_control.handle_command(_numbered_session, _list_action)
             elif _list_action == "rejected":
                 show_local_list_rejected(_numbered_session, _active_chat_id)
             else:
