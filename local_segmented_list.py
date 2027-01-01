@@ -139,6 +139,7 @@ class ListSession:
     last_rejected: dict | None = None
     outline: tuple = field(default_factory=tuple)
     outline_attempts: int = 0
+    quality_warnings: set = field(default_factory=set)
 
     @classmethod
     def create(cls, chat_id, model_id, question, spec):
@@ -442,6 +443,7 @@ class ListSession:
                 emit(f"[LOCAL_QUALITY] checked={quality['checked']} near_duplicates={len(quality['rejected'])} "
                      f"topic_hits={quality['topic_hits']} warnings={len(quality['warnings'])}")
                 for warning in quality["warnings"]:
+                    self.quality_warnings.add((warning["number"], warning["related"], warning["code"]))
                     emit("[LOCAL_QUALITY_WARNING] " + " ".join(f"{k}={v}" for k, v in warning.items()))
                 for number, related in quality["rejected"].items():
                     inspected["accepted"].pop(number)
