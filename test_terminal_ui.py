@@ -37,33 +37,57 @@ class TerminalUITests(unittest.TestCase):
                 thread.assert_not_called()
             self.assertEqual(out.getvalue(), "Ответ\n")
 
-    def test_waiting_reports_pending_then_joins_worker(self):
-        out = InteractiveOutput()
+    def test_waiting_animates_one_line_then_joins_worker(self):
         seen = threading.Event()
-        real_print = print
-        def observe(*args, **kwargs):
-            real_print(*args, **kwargs)
-            if args and "ожидаю ответ" in str(args[0]):
-                seen.set()
-        with redirect_stdout(out), patch.object(terminal_ui, "_WAIT_INTERVAL", 0.01), \
-                patch("builtins.print", side_effect=observe):
-            with terminal_ui.waiting("Готовлю пункты 1–10"):
+
+        class ObservedOutput(InteractiveOutput):
+            def write(self, value):
+                result = super().write(value)
+                if terminal_ui._FRAMES[1] in value:
+                    seen.set()
+                return result
+
+        out = ObservedOutput()
+        with redirect_stdout(out), patch.dict(terminal_ui.os.environ, {"TERM": "xterm-256color"}), \
+                patch.object(terminal_ui, "_WAIT_INTERVAL", 0.01):
+            with terminal_ui.waiting("Готовлю ответ"):
                 self.assertTrue(seen.wait(3))
             print("Проверенный ответ")
-        self.assertIn("Brain · Готовлю пункты 1–10…", out.getvalue())
-        self.assertIn("ожидаю ответ", out.getvalue())
-        self.assertTrue(out.getvalue().endswith("Проверенный ответ\n"))
+        rendered = out.getvalue()
+        self.assertIn("\r" + terminal_ui._FRAMES[0], rendered)
+        self.assertIn("\r" + terminal_ui._FRAMES[1], rendered)
+        self.assertEqual(rendered.count("\n"), 1)
+        self.assertTrue(rendered.endswith("\r\x1b[2KПроверенный ответ\n"))
         self.assertFalse(any(t.name == "brain-wait-indicator" for t in threading.enumerate()))
 
+    def test_live_input_has_one_status_and_never_redraws_commands(self):
+        out = InteractiveOutput()
+        with redirect_stdout(out), patch.object(terminal_ui.threading, "Thread") as thread:
+            with terminal_ui.waiting("Готовлю пункты 1–10", live_input=True):
+                print("Приостанови выполнение")
+                print("Пауза запрошена")
+            thread.assert_not_called()
+        self.assertEqual(out.getvalue(), "Brain · Готовлю пункты 1–10…\nПриостанови выполнение\nПауза запрошена\n")
+
+    def test_dumb_terminal_uses_plain_status(self):
+        out = InteractiveOutput()
+        with redirect_stdout(out), patch.dict(terminal_ui.os.environ, {"TERM": "dumb"}), \
+                patch.object(terminal_ui.threading, "Thread") as thread:
+            with terminal_ui.waiting():
+                pass
+            thread.assert_not_called()
+        self.assertEqual(out.getvalue(), "Brain · Готовлю ответ…\n")
+
     def test_exception_joins_worker_and_propagates(self):
-        with redirect_stdout(InteractiveOutput()):
+        with redirect_stdout(InteractiveOutput()), patch.dict(terminal_ui.os.environ, {"TERM": "xterm-256color"}):
             with self.assertRaisesRegex(RuntimeError, "synthetic"):
                 with terminal_ui.waiting():
                     raise RuntimeError("synthetic")
         self.assertFalse(any(t.name == "brain-wait-indicator" for t in threading.enumerate()))
 
     def test_unavailable_display_does_not_block_execution(self):
-        with redirect_stdout(InteractiveOutput()), patch("builtins.print", side_effect=OSError):
+        with redirect_stdout(InteractiveOutput()), patch.dict(terminal_ui.os.environ, {"TERM": "xterm-256color"}), \
+                patch.object(InteractiveOutput, "write", side_effect=OSError):
             with terminal_ui.waiting():
                 result = 42
         self.assertEqual(result, 42)
