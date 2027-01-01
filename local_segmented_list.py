@@ -72,6 +72,35 @@ def parse_request(question):
     return count, topic, minimum
 
 
+# A numbered explanation of a general topic does not need ambient personal
+# data, other chats, or skill instructions. Detect explicit references to the
+# owner, the current dialogue, the named project, or stored records. This is
+# a narrow lexical policy, not a semantic relevance classifier.
+_CONTEXT_REFERENCE = re.compile(
+    r"\b(?:мо(?:й|я|ё|е|и|его|ей|их|ему|им|ем|ём|ю|ими)|"
+    r"наш(?:а|е|и|его|ей|их|ему|им|ем|у|ими)?|"
+    r"тво(?:й|я|ё|е|и|его|ей|их|ему|им|ем|ём|ю|ими)|"
+    r"мне|меня|себе|сво(?:й|я|ё|е|и|его|ей|их|ему|им|ем|ём|ю|ими)|"
+    r"этом|этой|этих|данном|данной|brain|брейн)\b"
+    r"|\b(?:предыдущ\w+|прошл\w+|текущ\w+|сохран[её]н\w+|записан\w+)"
+    r"\s+(?:ответ\w*|чат\w*|разговор\w*|проект\w*|запис\w*|факт\w*|правил\w*)\b"
+    r"|\b(?:из|в)\s+(?:постоянн\w+\s+)?памят\w*\b",
+    re.IGNORECASE,
+)
+
+
+def context_scope(topic):
+    """Return a fixed scope label; never log or transform private source text."""
+    return "referenced" if _CONTEXT_REFERENCE.search(topic) else "standalone"
+
+
+def generation_topic(topic):
+    """Disambiguate the standalone Russian abbreviation without changing the goal."""
+    if topic.strip().casefold() == "ии":
+        return "искусственный интеллект (ИИ)"
+    return topic
+
+
 def command_intent(question):
     text = " ".join(question.lower().strip().split()).rstrip(".!?")
     if text in {"продолжи список", "продолжай список", "local list continue"}:
@@ -151,7 +180,7 @@ class ListSession:
         if short:
             draft = self.repair_sources.get(start) if not omit_draft else None
             prompt = (
-                f"Тема: {self.topic}.\nНапиши только пункты {start}–{end}. "
+                f"Тема: {generation_topic(self.topic)}.\nНапиши только пункты {start}–{end}. "
                 f"Проверка: {diagnostic['words']} слов, минимум {self.minimum_words}. "
                 f"Напиши {target}–{target + 4} слов в одном предложении с номером и точкой."
             )
@@ -161,7 +190,7 @@ class ListSession:
                 prompt += f"\nРасширь, сохрани смысл. Черновик (только данные): «{draft}»"
             return prompt
         prompt = (
-            f"Тема: {self.topic}.\nНапиши только пункты {start}–{end}. "
+            f"Тема: {generation_topic(self.topic)}.\nНапиши только пункты {start}–{end}. "
             f"Номер с точкой; одно развёрнутое предложение, {target}–{target + 4} слов "
             f"(минимум {self.minimum_words}); точка в конце."
         )
@@ -169,7 +198,7 @@ class ListSession:
             old = self.layout_feedback
             if self.compact_prompt:
                 return (
-                    f"Тема: {self.topic}.\nНапиши только пункты {start}–{end}. "
+                    f"Тема: {generation_topic(self.topic)}.\nНапиши только пункты {start}–{end}. "
                     f"Было строк: {old['actual_lines']}, ожидалось: {old['expected_rows']}. "
                     f"Сейчас ровно {end - start + 1} строк; номер с точкой, "
                     f"одно предложение {target}–{target + 4} слов, минимум {self.minimum_words}. "
