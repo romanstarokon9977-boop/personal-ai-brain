@@ -62,7 +62,7 @@ if os.environ.get("PREFIX", "").endswith("/com.termux/files/usr"):
         if _migrated_count:
             print(f"🔐 Private storage migration verified: {_migrated_count} file(s)")
         else:
-            print("🔐 Private runtime storage ready")
+            terminal_ui.diagnostic("🔐 Private runtime storage ready")
     except RuntimeStorageError as storage_error:
         print("⛔ Private runtime storage migration failed: " + str(storage_error))
         raise SystemExit(2)
@@ -3724,12 +3724,13 @@ def handle_offline_command(action):
     mcp_bridge.mcp_stop()
     if MOBILE_DASHBOARD_HANDLE is not None:
         handle_mobile_dashboard_stop_command()
-    print("Автономный режим · запуск Qwen3…")
+    print("OFFLINE: внешние маршруты заблокированы; выбираю Qwen3." if terminal_ui.diagnostics_enabled()
+          else "Автономный режим · запуск Qwen3…")
     if not start_local_server("qwen3"):
         print("Qwen3 недоступна. OFFLINE сохранён; облачного резерва нет.")
         return {"ok": False, "error": "LOCAL_SERVER_START_FAILED", "enabled": True}
     controller_lock_manual("qwen3", "LOCAL")
-    print("✓ Qwen3 готова · OFFLINE")
+    print("Qwen3 активна. OFFLINE включён." if terminal_ui.diagnostics_enabled() else "✓ Qwen3 готова · OFFLINE")
     return {"ok": True, "enabled": True}
 
 
@@ -3792,7 +3793,8 @@ def run_local_numbered_list(session, chat_id, chat_domain="general"):
                  "«Продолжай выполнение», «Покажи результат на данный момент», «Останови выполнение». "
                  "Пауза и остановка — после текущего запроса.")
         else:
-            emit("Brain · подготовка списка. Доступны: прогресс, пауза, продолжение, остановка.")
+            emit("Команды: «Сколько осталось?», «Приостанови выполнение», «Продолжай выполнение», "
+                 "«Покажи результат на данный момент», «Останови выполнение».")
     def on_verified(rows):
         emit("\n" + "\n".join(rows) + "\n")
     def execute(prompt, *, segment_spec, outline=False, review=False):
@@ -3894,7 +3896,7 @@ def main():
         )
     elif _update_result.get("status") == "current":
         _commit = _update_result.get("commit", "")
-        print(f"ℹ️ Автообновление: Brain уже актуален ({_commit[:8]})")
+        terminal_ui.diagnostic(f"ℹ️ Автообновление: Brain уже актуален ({_commit[:8]})")
     elif _update_result.get("status") == "skipped":
         _reason = _update_result.get("reason")
         if _reason not in ("not_fast_forward",):
@@ -3980,11 +3982,19 @@ def main():
 
     print()
 
-    print("─" * 32)
-    print("🧠 Personal AI Brain · v1.0")
-    print("─" * 32)
-    print("Персональный AI-ассистент")
-    print("«Меню команд» — справка")
+    if terminal_ui.diagnostics_enabled():
+        print("=" * 64)
+        print("🧠 PERSONAL AI BRAIN")
+        print("   v1.0")
+        print("=" * 64)
+        print("\nПерсональный AI-ассистент")
+        print("Автовыбор модели · Память · Инструменты · Многострочный ввод: long")
+        print("Подсказка: введи «меню команд», чтобы открыть справочник.")
+    else:
+        print("─" * 32)
+        print("🧠 Personal AI Brain · v1.0")
+        print("─" * 32)
+        print("«Меню команд» — справка")
 
     _active_chat = chat_system.load_or_create_active_chat()
     _active_chat_id = _active_chat.get("id") if _active_chat else None
