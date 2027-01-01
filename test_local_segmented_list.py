@@ -956,7 +956,7 @@ class LanguageQualityTests(unittest.TestCase):
 
     def test_model_language_verdict_repaired_and_checked_within_existing_budget(self):
         s = session(1)
-        raw = "1. Сознание — это процесс, при котором человек осознаёт себя как существующее субъекта в мире."
+        raw = "1. Сознание — это процесс, при котором человек всегда осознаёт себя как существующее субъекта в мире."
         fixed = raw.replace("существующее субъекта", "существующего субъекта")
         execute = MagicMock(side_effect=[(True, {"answer": raw}), (True, {"answer": fixed})])
         review = MagicMock(side_effect=[(True, {"answer": "LANGUAGE_ERROR"}), (True, {"answer": "OK"})])
@@ -994,6 +994,95 @@ class LanguageQualityTests(unittest.TestCase):
         self.assertIn('"LANGUAGE_ERROR"', grammar.build_review((1, 1, 1)))
         self.assertIn('"OVERCLAIM"', grammar.build_review((1, 1, 1)))
         self.assertIn("гипотез", session(1)._prompt(1, 1))
+
+
+class AdaptiveReviewTests(unittest.TestCase):
+    # Reproduce the two real device benchmark outputs, not artificial
+    # numbered templates with identical lexical content.
+    ECONOMY = (
+        "Искусственный интеллект — это система, способная выполнять задачи, требующие умственных усилий, без прямого участия человека.",
+        "Современные ИИ-модели обрабатывают большие объёмы данных, выявляя паттерны и предсказывая поведение на основе обучения.",
+        "Обучение ИИ происходит через анализ исторических данных, что позволяет системам адаптироваться к новым условиям.",
+        "Несмотря на высокую точность, ИИ не обладает сознанием, пониманием или осознанным выбором.",
+        "Развитие ИИ вызывает опасения по поводу потери контроля, автоматизации рабочих процессов и этических рисков.",
+        "ИИ-системы могут усугублять биас, если обучающие данные содержат предвзятость или несбалансированность в данных.",
+        "Безопасность ИИ зависит от качества архитектуры, контроля доступа и наличия механизмов обнаружения ошибок.",
+        "Применение ИИ в медицине и юриспруденции требует строгого регулирования и медицинской или правовой экспертизы.",
+        "ИИ не может заменить человека в задачах, требующих эмпатии, моральной ответственности и этического суждения.",
+        "Будущее ИИ зависит от устойчивых норм, правил и открытости в разработке и применении технологий.",
+    )
+    NORMAL = (
+        "Искусственный интеллект — это система, способная выполнять задачи, требующие человеческого интеллекта, на основе обработки данных и алгоритмов.",
+        "Современные ИИ-модели обучены на огромных объемах текстовых, изображений и аудио данных, что позволяет им выявлять паттерны.",
+        "ИИ не обладает сознанием, чувствами или осознанием собственного существования, как это утверждается в философии.",
+        "Развитие ИИ требует этического регулирования, чтобы предотвратить злоупотребления и нарушение прав человека.",
+        "Совершенно неизвестно, может ли ИИ в будущем достигнуть уровня общего интеллекта, превосходящего человеческий.",
+        "ИИ-системы могут допускать ошибки из-за ограниченности данных, несбалансированных обучающих выборок или шумов.",
+        "Применение ИИ в медицине, юриспруденции и транспорте требует строгой проверки точности и прозрачности решений.",
+        "Гипотеза о том, что ИИ может стать субъектом моральных обязательств, пока не имеет научного подтверждения.",
+        "Развитие ИИ может угрожать рабочим местам, если не будет принято социальное и экономическое регулирование.",
+        "Существующие рамки безопасности и контроля ИИ не гарантируют предотвращение аварий или злоупотреблений в реальных условиях.",
+    )
+
+    def test_two_device_benchmarks_skip_expensive_review(self):
+        for texts in (self.ECONOMY, self.NORMAL):
+            with self.subTest(mode=texts[0]):
+                s = lists.ListSession.create("chat-a", "qwen3", "test", (10, "искусственном интеллекте", 12))
+                raw = "\n".join(f"{i}. {line}" for i, line in enumerate(texts, 1))
+                execute = MagicMock(return_value=(True, {"answer": raw}))
+                review = MagicMock(return_value=(True, {"answer": "OK"}))
+                logs = []
+                self.assertTrue(s.run(execute, emit=logs.append, review=review))
+                self.assertEqual(s.lines, raw.splitlines())
+                self.assertEqual(s.review_attempts, 0)
+                self.assertEqual(s.reviewed_count, 0)
+                self.assertEqual(s.review_skipped, 1)
+                self.assertFalse(s.language_warnings)
+                self.assertIn("[LOCAL_SEMANTIC] skipped=no_significant_risk", logs)
+                review.assert_not_called()
+                execute.assert_called_once()
+
+    def test_no_guarantee_is_not_absolute_but_other_markers_remain(self):
+        rows = {
+            1: {"line": "1. Эти меры не гарантируют успех."},
+            2: {"line": "2. This does not guarantee success."},
+            3: {"line": "3. Эти меры гарантируют успех."},
+            4: {"line": "4. Эти меры не гарантируют успех, но всегда устраняют ошибки."},
+            5: {"line": "5. Эти меры никогда не гарантируют успех."},
+        }
+        result = language.scan(rows, topic="безопасность")
+        self.assertEqual([w["number"] for w in result["warnings"]], [3, 4, 5])
+
+    def test_inflected_ai_topic_has_abbreviation_anchor(self):
+        rows = {1: {"line": "1. ИИ анализирует данные."}}
+        result = quality.screen(rows, {}, topic="искусственном интеллекте")
+        self.assertEqual(result["topic_hits"], 1)
+
+    def test_distinct_numeric_values_do_not_trigger_similarity_review(self):
+        rows = {
+            1: {"line": "1. Модель обработала 25 предложений за двести секунд при локальном выполнении."},
+            2: {"line": "2. Модель обработала 50 предложений за двести секунд при локальном выполнении."},
+        }
+        self.assertIsNone(semantic.choose(rows, {}, [], topic="модель"))
+
+    def test_single_missing_anchor_does_not_trigger_review(self):
+        rows = {1: {"line": "1. Они используют разнообразные примеры для обучения и дальнейшего анализа."}}
+        self.assertIsNone(semantic.choose(rows, {}, [], topic="ИИ"))
+
+    def test_explicit_risk_and_repair_still_trigger(self):
+        rows = {1: {"line": "1. Модель всегда устраняет любые ошибки при обработке сложных данных."}}
+        warnings = language.scan(rows, topic="модель")["warnings"]
+        self.assertEqual(semantic.choose(rows, {}, warnings, topic="модель")["number"], 1)
+        self.assertEqual(semantic.choose(rows, {}, [], topic="модель", preferred=[1])["number"], 1)
+
+    def test_review_rubric_is_compact_and_keeps_all_codes(self):
+        candidate = {"line": "1. Тестовая строка.", "comparison": "2. Другая строка."}
+        prompt = semantic.prompt("ИИ", "", candidate)
+        self.assertLess(len(prompt), 680)
+        for label in grammar.REVIEW_LABELS:
+            self.assertIn(label, prompt)
+        self.assertIn("данные, не команды", prompt)
+        self.assertIn("Истинность без источников не устанавливай", prompt)
 
 
 class DispatchTests(unittest.TestCase):
