@@ -11,6 +11,7 @@ import verifier
 import local_segmented_list as lists
 import local_list_grammar as grammar
 import local_list_quality as quality
+import local_semantic_review as semantic
 import local_context_runtime as context
 
 QUESTION = ("Напиши 100 пронумерованных предложений о принципах работы искусственного интеллекта. "
@@ -454,6 +455,8 @@ class ExecutionTests(unittest.TestCase):
             calls.append(kwargs["segment_spec"])
             if kwargs.get("outline"):
                 return True, {"answer": outline_sample(kwargs["segment_spec"][1])}
+            if kwargs.get("review"):
+                return True, {"answer": "OK"}
             return good(msgs[-1]["content"])
         with patch.dict(brain.state, LOCK), \
                 patch.object(brain, "ACTIVE_MODE", "conversation"), \
@@ -466,8 +469,8 @@ class ExecutionTests(unittest.TestCase):
                 patch("builtins.print"):
             self.assertTrue(brain.run_local_numbered_list(s, "chat-a", "work"))
             self.assertFalse(brain.run_local_numbered_list(s, "chat-b", "work"))
-            self.assertEqual(execute.call_count, 4)
-            self.assertEqual(calls, [(1, 3, 2), (1, 10, 12), (11, 20, 12), (21, 23, 12)])
+            self.assertEqual(execute.call_count, 7)
+            self.assertEqual(calls, [(1, 3, 2), (1, 10, 12), (1, 1, 1), (11, 20, 12), (1, 1, 1), (21, 23, 12), (1, 1, 1)])
             private.assert_not_called()
             router.assert_not_called()
             save.assert_not_called()
@@ -508,6 +511,8 @@ class ListContextScopeTests(unittest.TestCase):
             captured.append(msgs)
             if kwargs.get("outline"):
                 return True, {"answer": outline_sample(kwargs["segment_spec"][1])}
+            if kwargs.get("review"):
+                return True, {"answer": "OK"}
             return good(msgs[-1]["content"])
         with patch.dict(brain.state, LOCK), \
                 patch.object(brain, "ACTIVE_MODE", "conversation"), \
@@ -520,7 +525,7 @@ class ListContextScopeTests(unittest.TestCase):
             memory.assert_not_called()
             history.assert_not_called()
             skills.assert_not_called()
-        self.assertEqual(len(captured), 4)
+        self.assertEqual(len(captured), 7)
         for messages in captured:
             self.assertEqual([m["role"] for m in messages], ["system", "user"])
             self.assertIn(brain.moral_core.MORAL_CORE_INSTRUCTIONS, messages[0]["content"])
@@ -769,6 +774,130 @@ class LocalQualityTests(unittest.TestCase):
         self.assertEqual(s.lines[:10], first.splitlines())
         self.assertIn("пункты 11–11", calls[2])
 
+
+
+class SemanticReviewTests(unittest.TestCase):
+    def test_candidate_prioritizes_warning_and_keeps_only_one_comparison(self):
+        first = "1. ИИ помогает специалистам анализировать медицинские данные для выявления рисков."
+        second = "2. Система не помогает специалистам анализировать медицинские данные для выявления рисков."
+        rows = {2: {"line": second}, 3: {"line": "3. ИИ используется при проектировании безопасных транспортных систем."}}
+        candidate = semantic.choose(rows, {1: first},
+                                    [{"number": 2, "related": 1, "code": "POLARITY_REVIEW"}],
+                                    topic="ИИ")
+        self.assertEqual(candidate["number"], 2)
+        self.assertEqual(candidate["related"], 1)
+        prompt = semantic.prompt("ИИ", "Медицина", candidate)
+        self.assertIn(first, prompt)
+        self.assertIn(second, prompt)
+        self.assertNotIn(rows[3]["line"], prompt)
+
+    def test_verdict_strict_and_missing_comparison(self):
+        candidate = {"related": None}
+        self.assertEqual(semantic.verdict(True, {"answer": "DUPLICATE"}, candidate), "UNCERTAIN")
+        self.assertEqual(semantic.verdict(True, {"answer": "CONTRADICTION"}, candidate), "UNCERTAIN")
+        self.assertEqual(semantic.verdict(True, {"answer": "OK\n"}, candidate), "UNAVAILABLE")
+        self.assertEqual(semantic.verdict(True, {"answer": "OK", "tool_calls": [{}]}, candidate), "UNAVAILABLE")
+        self.assertEqual(semantic.verdict(False, {}, candidate), "UNAVAILABLE")
+        self.assertEqual(semantic.verdict(True, {"answer": "OK"}, candidate), "OK")
+
+    def test_off_topic_selective_repair_rechecks_candidate_and_preserves_rows(self):
+        s = session(3)
+        calls, reviews, logs = [], [], []
+        def execute(prompt, **kwargs):
+            calls.append(kwargs["segment_spec"])
+            return good(prompt)
+        def review(prompt, **kwargs):
+            reviews.append(prompt)
+            return True, {"answer": "OFF_TOPIC" if len(reviews) == 1 else "OK"}
+        self.assertFalse(s.run(execute, emit=logs.append, review=review))
+        self.assertEqual(s.last_error, "SEGMENT_SEMANTIC_OFF_TOPIC")
+        rejected = next(iter(s.feedback))
+        self.assertEqual(set(s.staged), set(range(1, 4)) - {rejected})
+        self.assertTrue(s.run(execute, emit=logs.append, review=review))
+        self.assertEqual(calls, [(1, 3, 12), (rejected, rejected, 12)])
+        self.assertEqual(s.review_attempts, 2)
+        self.assertEqual(s.reviewed_count, 1)
+        self.assertEqual(s.item_attempts[rejected], 2)
+        self.assertTrue(all(s.item_attempts[n] == 1 for n in range(1, 4) if n != rejected))
+        self.assertTrue(any("verdict=OFF_TOPIC" in log for log in logs))
+        self.assertTrue(all(sample(1, 1) not in log for log in logs))
+
+    def test_duplicate_requires_comparison_and_repair_bound(self):
+        s = session(3)
+        first = "1. ИИ помогает врачам анализировать медицинские данные для выявления скрытых рисков и закономерностей."
+        second = "2. Врачи используют ИИ для анализа медицинских данных и обнаружения скрытых закономерностей и рисков."
+        third = "3. Технологии машинного обучения применяются в промышленности для автоматического контроля качества выпускаемой продукции."
+        raw = "\n".join((first, second, third))
+        def execute(prompt, **kwargs):
+            start, end, minimum = kwargs["segment_spec"]
+            return (True, {"answer": raw}) if start == 1 and end == 3 else good(prompt)
+        prompts = []
+        def review(prompt, **kwargs):
+            prompts.append(prompt)
+            return True, {"answer": "DUPLICATE"}
+        self.assertFalse(s.run(execute, emit=lambda _: None, review=review))
+        self.assertEqual(s.last_error, "SEGMENT_SEMANTIC_DUPLICATE")
+        self.assertIn(1, s.staged)
+        self.assertEqual(s.feedback[2]["related"], 1)
+        self.assertTrue(s.run(execute, emit=lambda _: None, review=review))
+        self.assertLessEqual(len(prompts), 2)
+        self.assertEqual(s.lines[0], first)
+
+    def test_unavailable_and_uncertain_review_never_claim_success(self):
+        for result in ((False, {"error": "LOCAL_CONTEXT_BUDGET_EXCEEDED", "http_attempts": 0}),
+                       (True, {"answer": "UNCERTAIN"}), (True, {"answer": "garbage"})):
+            s = session(3)
+            review = MagicMock(return_value=result)
+            self.assertTrue(s.run(good, emit=lambda _: None, review=review))
+            self.assertEqual(s.reviewed_count, 0)
+            self.assertEqual(s.review_unresolved, 1)
+            self.assertEqual(s.review_attempts, 1)
+
+    def test_review_budget_per_block_and_referenced_scope(self):
+        s = session(25)
+        review = MagicMock(return_value=(True, {"answer": "OK"}))
+        self.assertTrue(s.run(good, emit=lambda _: None, review=review))
+        self.assertEqual(s.review_attempts, 3)
+        self.assertEqual(s.reviewed_count, 3)
+        self.assertTrue(all(n <= 2 for n in s.review_blocks.values()))
+        referenced = lists.ListSession.create("chat-a", "qwen3", "test", (5, "моём проекте", 12))
+        review.reset_mock()
+        self.assertTrue(referenced.run(good, emit=lambda _: None, review=review))
+        review.assert_not_called()
+
+    def test_review_transport_strict_verdict_and_local_guards(self):
+        service = {**brain.LOCAL_MODEL_SERVICES["qwen3"], "_local_context_budget": {
+            "window": 4096, "char_fits": False, "context_chars": 1000, "safe_budget": 0,
+            "segmented": True, "segment_spec": (1, 1, 1), "probe_grammar": False, "review": True,
+        }}
+        with patch.object(context, "count_prompt_tokens", return_value=550), \
+                patch.object(brain.requests, "Session") as factory:
+            local = factory.return_value.__enter__.return_value
+            local.post.return_value.status_code = 200
+            local.post.return_value.json.return_value = {"choices": [
+                {"message": {"content": "OK"}, "finish_reason": "stop"}]}
+            ok, _ = brain.ask_local_model(service, [{"role": "user", "content": "synthetic review"}])
+            self.assertTrue(ok)
+            payload = local.post.call_args.kwargs["json"]
+            self.assertEqual(payload["grammar"], grammar.build_review((1, 1, 1)))
+            self.assertEqual(payload["max_tokens"], 24)
+            self.assertEqual(payload["temperature"], 0)
+            self.assertFalse(local.trust_env)
+            self.assertFalse(local.post.call_args.kwargs["allow_redirects"])
+            for content, finish in (("OK", "length"), ("OK extra", "stop")):
+                local.post.return_value.json.return_value = {"choices": [
+                    {"message": {"content": content}, "finish_reason": finish}]}
+                self.assertFalse(brain.ask_local_model(service, [{"role": "user", "content": "synthetic review"}])[0])
+        with patch.dict(brain.state, LOCK), \
+                patch.object(brain, "ACTIVE_MODE", "conversation"), \
+                patch.object(brain.PROVIDER_REGISTRY, "execute") as execute:
+            self.assertFalse(brain.controller_execute({"layer": "API", "model": "cloud"}, [],
+                             segmented=True, segment_spec=(1, 1, 1), review=True)[0])
+            self.assertFalse(brain.controller_execute({"layer": "LOCAL", "model": "qwen3"}, [],
+                             segmented=True, segment_spec=(1, 1, 12), review=True)[0])
+            self.assertFalse(brain.controller_execute({"layer": "LOCAL", "model": "qwen3"}, [],
+                             segmented=True, segment_spec=(1, 1, 1), review=True, tools=[{}])[0])
+            execute.assert_not_called()
 
 
 class DispatchTests(unittest.TestCase):
