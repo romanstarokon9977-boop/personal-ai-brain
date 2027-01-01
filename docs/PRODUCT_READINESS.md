@@ -1,5 +1,66 @@
 # Personal AI Brain — Product Readiness Register
 
+
+## Personal-use v1.0 release decision — 2027-01-01
+
+This reconciliation supersedes the historical November readiness conclusions for
+the **scoped personal-use release**. It is not a claim of universal production
+readiness or a fully autonomous agent. Roman approved closing P0.2 and proceeding
+toward the first stable version without adding new features.
+
+Accepted code baseline: main at a559522e236bca88ae8d6d42350dff7ceb4ab61a (PR #201).
+Evidence supplied by the owner from POCO F6 / Termux on 2027-01-01:
+
+- P0.2.1–P0.2.6, including adaptive screening and safe-boundary live control:
+  87 list tests passed in 0.751 s; live offline plan pause/resume, 15/15
+  completion, progress and stop with 10 verified rows retained demonstrated.
+- Device acceptance on that exact commit: PASS, Python 3.14.8, aarch64,
+  requests/MCP/cryptography present, private runtime directories 0700 and
+  canonical memory file 0600, no legacy shared user stores, dashboard
+  sanitization, 1661-event audit verification, unchanged audit after tests,
+  clean main and full unittest discovery OK (one skipped; reason not reported).
+- Qwen3 port 8085 responding; 8088 not responding (optional second model,
+  not needed for the accepted single-model deployment); 8090 deprecated.
+  Credential presence is not evidence of live cloud connectivity.
+- Read-only integrity audit: all seven inspected code files, memory and task
+  stores OK; ten of ten memory snapshots verified, zero invalid or orphan
+  manifests, no failures. Missing module state is an allowed initial state.
+  CODE_BASELINE_NOT_CONFIGURED remains an explicit warning. The accepted Git
+  commit is a release reference, not a signed runtime integrity baseline.
+- PR #201 CI run 53174098481: full unittest discovery passed for Python 3.11
+  and 3.14; Python 3.14 log reports 1089 tests (CI platform-specific skips).
+  Termux scripts validation run 53174098527 passed. Synthetic restore tests
+  include interrupted subprocess rollback; real live-data restoration,
+  independent off-device encrypted backup, OS-level sandbox guarantees and
+  clean installation on a second device are not certified by this evidence.
+
+### Release scope
+
+Reliable personal Android/Termux assistant with local chat, explicit cloud
+routing, private persistent memory, controlled tools and tasks, verified
+structured generation, and backup/recovery mechanisms. Known limits:
+model factual/semantic errors, local speed/thermal variation, cooperative
+rather than instantaneous pause/stop, transient list checkpoints,
+bounded rather than general LOCAL tool autonomy, application-level offline
+guards rather than an OS firewall. Deferred capabilities are not required to
+close this release. No destructive recovery exercise on the owner's live data.
+
+### Final UI candidate and release gate
+
+The proposed clean CLI is presentation-only: diagnostics are opt-in with
+--debug, ordinary replies use a concise pending-request indicator, structured
+LOCAL lists display committed verified blocks incrementally. The existing
+non-streaming transport and authorization/verification paths remain unchanged.
+Token-by-token streaming is deliberately not part of this release. Warnings,
+confirmation prompts, explicit diagnostics and important errors remain visible.
+
+Before tagging v1.0.0: passing CI on the final UI candidate, explicit owner
+approval of merge, synchronization and short device acceptance of clean
+output and debug mode. Record the final commit and results before declaring
+the release. No release tag has been created by this documentation change.
+
+## Historical readiness audit
+
 Baseline audited: `main` at `d1624989a9d88cd87c0f1efd84f0f013b2df9e0c`  
 Audit date: 2026-11-28  
 Target runtime: Android / Termux on POCO F6; CI matrix: Python 3.11 and 3.14.
