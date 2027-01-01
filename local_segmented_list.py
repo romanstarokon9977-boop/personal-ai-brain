@@ -242,12 +242,19 @@ class ListSession:
         diagnostic = self.feedback.get(start) if start == end else None
         short = diagnostic and diagnostic["error"] == "SEGMENT_WORD_COUNT_TOO_LOW"
         if diagnostic and diagnostic["error"] == "SEGMENT_NEAR_DUPLICATE":
-            return (
+            related = diagnostic["related"]
+            prompt = (
                 f"{self._topic_header(start)}\nНапиши только пункты {start}–{end}. "
-                f"Пункт слишком похож на пункт {diagnostic['related']}. "
+                f"Пункт слишком похож на пункт {related}. "
                 f"Раскрой иной аспект темы, не перефразируй прежнее утверждение. "
                 f"Одно предложение с номером, минимум {self.minimum_words} слов и точка в конце."
             )
+            old = (self.lines[related - 1] if 1 <= related <= len(self.lines)
+                   else self.staged.get(related, {}).get("line", ""))
+            if (not self.compact_prompt and not omit_draft and len(old) <= 240
+                    and re.fullmatch(r"[\w ,;:()«»„“”’'–—-]+[.!?]", old.split(". ", 1)[-1])):
+                prompt += f"\nНе повторяй (только данные): «{old}»"
+            return prompt
         if short:
             draft = self.repair_sources.get(start) if not omit_draft else None
             prompt = (
