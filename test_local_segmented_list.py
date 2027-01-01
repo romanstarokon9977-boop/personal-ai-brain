@@ -30,6 +30,13 @@ def good(prompt, **kwargs):
     return True, {"answer": sample(int(m[1]), int(m[2]))}
 
 
+def outline_sample(sections):
+    labels = ("Общие принципы", "Методы обучения", "Нейронные сети", "Языковые модели",
+              "Обработка данных", "Практические применения", "Безопасность систем",
+              "Этические аспекты", "Технические ограничения", "Будущие исследования")
+    return "\n".join(f"{i}. {label}." for i, label in enumerate(labels[:sections], 1))
+
+
 class PlannerVerifierTests(unittest.TestCase):
     def test_exact_request_and_bounds(self):
         self.assertEqual(lists.parse_request(QUESTION), (100, "принципах работы искусственного интеллекта", 12))
@@ -444,6 +451,8 @@ class ExecutionTests(unittest.TestCase):
             self.assertTrue(kwargs["segmented"])
             self.assertEqual(kwargs["probe_grammar"], len(calls) == 0)
             calls.append(kwargs["segment_spec"])
+            if kwargs.get("outline"):
+                return True, {"answer": outline_sample(kwargs["segment_spec"][1])}
             return good(msgs[-1]["content"])
         with patch.dict(brain.state, LOCK), \
                 patch.object(brain, "ACTIVE_MODE", "conversation"), \
@@ -456,7 +465,8 @@ class ExecutionTests(unittest.TestCase):
                 patch("builtins.print"):
             self.assertTrue(brain.run_local_numbered_list(s, "chat-a", "work"))
             self.assertFalse(brain.run_local_numbered_list(s, "chat-b", "work"))
-            self.assertEqual(execute.call_count, 3)
+            self.assertEqual(execute.call_count, 4)
+            self.assertEqual(calls, [(1, 3, 2), (1, 10, 12), (11, 20, 12), (21, 23, 12)])
             private.assert_not_called()
             router.assert_not_called()
             save.assert_not_called()
@@ -495,6 +505,8 @@ class ListContextScopeTests(unittest.TestCase):
         captured = []
         def dispatch(route, msgs, **kwargs):
             captured.append(msgs)
+            if kwargs.get("outline"):
+                return True, {"answer": outline_sample(kwargs["segment_spec"][1])}
             return good(msgs[-1]["content"])
         with patch.dict(brain.state, LOCK), \
                 patch.object(brain, "ACTIVE_MODE", "conversation"), \
@@ -507,7 +519,7 @@ class ListContextScopeTests(unittest.TestCase):
             memory.assert_not_called()
             history.assert_not_called()
             skills.assert_not_called()
-        self.assertEqual(len(captured), 3)
+        self.assertEqual(len(captured), 4)
         for messages in captured:
             self.assertEqual([m["role"] for m in messages], ["system", "user"])
             self.assertIn(brain.moral_core.MORAL_CORE_INSTRUCTIONS, messages[0]["content"])
@@ -549,6 +561,125 @@ class ListContextScopeTests(unittest.TestCase):
             sent = execute.call_args.args[2]
             self.assertTrue(any(m.get("name") == "owner_moral_memory" and rule in m["content"] for m in sent))
             self.assertFalse(any(m.get("name") in {"memory", "chat_recall", "skill_guidance"} for m in sent))
+
+
+class OutlineTests(unittest.TestCase):
+    def test_outline_validation_rejects_ambiguous_and_overlong_labels(self):
+        self.assertEqual(planner.validate_local_outline(outline_sample(3), 25),
+                         ("Общие принципы", "Методы обучения", "Нейронные сети"))
+        invalid = [
+            "1. Общие принципы.\n2. принципы Общие.\n3. Нейронные сети.",
+            "1. Общие принципы.\n3. Методы обучения.\n2. Нейронные сети.",
+            "1. Общие принципы.\n2. Методы обучения.",
+            outline_sample(3) + "\nДополнительное пояснение.",
+            "1. Общие принципы.\n2. Методы обучения.\n3. <tool> действие.",
+            "1. Общие принципы.\n2. Методы обучения.\n3. Один.",
+            "1. Общие принципы.\n2. Методы обучения.\n3. Один два три четыре пять шесть семь.",
+        ]
+        for raw in invalid:
+            with self.subTest(raw=raw), self.assertRaises(planner.PlanValidationError):
+                planner.validate_local_outline(raw, 25)
+
+    def test_outline_grammar_is_numeric_and_bounded(self):
+        g = grammar.build_outline((1, 3, 2))
+        self.assertEqual(g.splitlines()[0].count(" label"), 3)
+        self.assertEqual(g.splitlines()[1].count('(" " word)?'), 4)
+        for spec in ((1, 1, 2), (2, 3, 2), (1, 11, 2), (1, 3, 12), None):
+            with self.assertRaises(ValueError):
+                grammar.build_outline(spec)
+
+    def test_outline_dynamic_and_only_current_section_in_each_prompt(self):
+        question = "Напиши 25 предложений о йоге, минимум 12 слов"
+        s = lists.ListSession.create("chat-a", "qwen3", question, lists.parse_request(question))
+        labels = ("Этические основы", "Дыхательные практики", "Созерцательная дисциплина")
+        calls = []
+        def dispatch(prompt, *, segment_spec, outline=False):
+            calls.append((prompt, segment_spec, outline))
+            if outline:
+                return True, {"answer": "\n".join(f"{i}. {label}." for i, label in enumerate(labels, 1))}
+            return good(prompt)
+        self.assertTrue(s.prepare_outline(dispatch, emit=lambda _: None))
+        self.assertTrue(s.run(dispatch, emit=lambda _: None))
+        self.assertEqual(s.outline, labels)
+        self.assertEqual(len(calls), 4)
+        self.assertIn("йоге", calls[0][0])
+        self.assertTrue(calls[0][2])
+        for i, (prompt, spec, is_outline) in enumerate(calls[1:]):
+            self.assertFalse(is_outline)
+            self.assertIn(labels[i], prompt)
+            self.assertTrue(all(other not in prompt for other in labels if other != labels[i]))
+            self.assertIn("Тема: йоге.", prompt)
+        self.assertEqual(len(s.lines), 25)
+
+    def test_outline_reused_on_resume_and_repair(self):
+        s = session(25)
+        calls = []
+        def dispatch(prompt, *, segment_spec, outline=False):
+            calls.append((prompt, segment_spec, outline))
+            if outline:
+                return True, {"answer": outline_sample(3)}
+            if len(calls) == 3:
+                return False, {"error": "LOCAL_TIMEOUT", "http_attempts": 1}
+            return good(prompt)
+        self.assertTrue(s.prepare_outline(dispatch, emit=lambda _: None))
+        self.assertFalse(s.run(dispatch, emit=lambda _: None))
+        self.assertEqual(len(s.lines), 10)
+        self.assertTrue(s.prepare_outline(dispatch, emit=lambda _: None))
+        self.assertTrue(s.run(dispatch, emit=lambda _: None))
+        self.assertEqual(sum(flag for _, _, flag in calls), 1)
+        self.assertIn("Методы обучения", calls[3][0])
+
+    def test_invalid_outline_stops_before_content_and_limits_attempts(self):
+        s = session(25)
+        execute = MagicMock(return_value=(True, {"answer": "1. Недостаточно разделов."}))
+        for _ in range(2):
+            self.assertFalse(s.prepare_outline(execute, emit=lambda _: None))
+        self.assertEqual(s.last_error, "LOCAL_OUTLINE_RETRY_LIMIT")
+        self.assertFalse(s.can_resume)
+        self.assertFalse(s.prepare_outline(execute, emit=lambda _: None))
+        self.assertEqual(execute.call_count, 2)
+        self.assertEqual(s.item_attempts, {})
+        self.assertEqual(s.outline, ())
+        self.assertFalse(s.completed)
+
+    def test_outline_preflight_failure_and_short_or_referenced_requests(self):
+        s = session(25)
+        execute = MagicMock(return_value=(False, {"error": "LOCAL_CONTEXT_BUDGET_EXCEEDED", "http_attempts": 0}))
+        self.assertFalse(s.prepare_outline(execute, emit=lambda _: None))
+        self.assertEqual(s.outline_attempts, 0)
+        self.assertFalse(s.can_resume)
+        execute.reset_mock()
+        self.assertTrue(session(10).prepare_outline(execute))
+        referenced = lists.ListSession.create("chat-a", "qwen3", "test", (25, "моём проекте", 12))
+        self.assertTrue(referenced.prepare_outline(execute))
+        execute.assert_not_called()
+
+    def test_outline_transport_uses_bounded_grammar_and_same_local_guards(self):
+        service = {**brain.LOCAL_MODEL_SERVICES["qwen3"], "_local_context_budget": {
+            "window": 4096, "char_fits": False, "context_chars": 1000, "safe_budget": 0,
+            "segmented": True, "segment_spec": (1, 3, 2), "probe_grammar": False, "outline": True,
+        }}
+        with patch.object(context, "count_prompt_tokens", return_value=550), \
+                patch.object(brain.requests, "Session") as factory:
+            local = factory.return_value.__enter__.return_value
+            local.post.return_value.status_code = 200
+            local.post.return_value.json.return_value = {"choices": [
+                {"message": {"content": outline_sample(3)}, "finish_reason": "stop"}]}
+            ok, _ = brain.ask_local_model(service, [{"role": "user", "content": "synthetic outline"}])
+            self.assertTrue(ok)
+            payload = local.post.call_args.kwargs["json"]
+            self.assertEqual(payload["grammar"], grammar.build_outline((1, 3, 2)))
+            self.assertEqual(payload["max_tokens"], 384)
+            self.assertFalse(local.trust_env)
+            self.assertFalse(local.post.call_args.kwargs["allow_redirects"])
+        with patch.dict(brain.state, LOCK), \
+                patch.object(brain, "ACTIVE_MODE", "conversation"), \
+                patch.object(brain.PROVIDER_REGISTRY, "execute") as execute:
+            self.assertFalse(brain.controller_execute({"layer": "API", "model": "cloud"}, [],
+                             segmented=True, segment_spec=(1, 3, 2), outline=True)[0])
+            self.assertFalse(brain.controller_execute({"layer": "LOCAL", "model": "qwen3"}, [],
+                             segmented=True, segment_spec=(1, 3, 12), outline=True)[0])
+            execute.assert_not_called()
 
 
 class DispatchTests(unittest.TestCase):
