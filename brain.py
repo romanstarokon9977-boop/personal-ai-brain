@@ -1312,7 +1312,7 @@ def ask_gemini_model(model_id, messages, tools=None, max_tokens=None):
                 state["model_lock"] = None
                 state["model_lock_type"] = None
                 state["model_lock_layer"] = None
-                print(f"  🔓 Сброшен model_lock с {model_id} из-за {err_code}")
+                terminal_ui.diagnostic(f"  🔓 Сброшен model_lock с {model_id} из-за {err_code}")
 
             return False, {
                 "error": err_code,
@@ -1342,7 +1342,7 @@ def ask_gemini_model(model_id, messages, tools=None, max_tokens=None):
             stats["last_error"] = "TOOLS_NOT_SUPPORTED"
             if state.get("model_lock") == model_id:
                 state["model_lock"] = None
-                print(f"  🔓 Сброшен model_lock с {model_id} (no tools support)")
+                terminal_ui.diagnostic(f"  🔓 Сброшен model_lock с {model_id} (no tools support)")
             return False, {
                 "error": "TOOLS_NOT_SUPPORTED",
                 "time": elapsed,
@@ -6056,12 +6056,12 @@ def ask_local_model(service, messages, tools=None):
 
 
 def _openrouter_provider_call(model_id, messages, tools=None, service=None):
-    with terminal_ui.waiting():
+    with terminal_ui.waiting(live_input=bool(tools)):
         return ask_model(model_id, messages, tools=tools)
 
 
 def _gemini_provider_call(model_id, messages, tools=None, service=None):
-    with terminal_ui.waiting():
+    with terminal_ui.waiting(live_input=bool(tools)):
         return ask_gemini_model(model_id, messages, tools=tools)
 
 
@@ -6076,7 +6076,7 @@ def _local_provider_call(model_id, messages, tools=None, service=None):
         spec = budget.get("segment_spec")
         if isinstance(spec, (tuple, list)) and len(spec) == 3:
             label = f"Готовлю пункты {spec[0]}–{spec[1]}"
-    with terminal_ui.waiting(label):
+    with terminal_ui.waiting(label, live_input=bool(tools or budget.get("segmented"))):
         return ask_local_model(service, messages, tools=tools)
 
 
