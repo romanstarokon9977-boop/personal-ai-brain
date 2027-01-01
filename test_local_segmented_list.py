@@ -10,6 +10,7 @@ import planner
 import verifier
 import local_segmented_list as lists
 import local_list_grammar as grammar
+import local_list_quality as quality
 import local_context_runtime as context
 
 QUESTION = ("Напиши 100 пронумерованных предложений о принципах работы искусственного интеллекта. "
@@ -680,6 +681,94 @@ class OutlineTests(unittest.TestCase):
             self.assertFalse(brain.controller_execute({"layer": "LOCAL", "model": "qwen3"}, [],
                              segmented=True, segment_spec=(1, 3, 12), outline=True)[0])
             execute.assert_not_called()
+
+
+class LocalQualityTests(unittest.TestCase):
+    ORIGINAL = "ИИ может работать 24 часа в сутки без усталости, обеспечивая непрерывный мониторинг."
+    REPEAT = "Он способен работать 24 часа в сутки без усталости, обеспечивая непрерывную поддержку и мониторинг."
+
+    def screen(self, rows, previous=None, topic="ИИ", section=""):
+        accepted = {i: {"line": f"{i}. {line}"} for i, line in rows.items()}
+        return quality.screen(accepted, previous or {}, topic=topic, section=section)
+
+    def test_real_stress_test_near_repeat_detected(self):
+        checked = self.screen({77: self.ORIGINAL, 86: self.REPEAT})
+        self.assertEqual(checked["rejected"], {86: 77})
+        self.assertEqual(checked["checked"], 2)
+
+    def test_distinct_numeric_claims_not_rejected(self):
+        changed = self.REPEAT.replace("24", "12")
+        self.assertEqual(self.screen({1: self.ORIGINAL, 2: changed})["rejected"], {})
+
+    def test_changed_polarity_advisory_only(self):
+        positive = "Система может анализировать данные медицинских исследований для прогнозирования рисков и обнаружения скрытых закономерностей."
+        negative = positive.replace("может", "не может")
+        checked = self.screen({1: positive, 2: negative})
+        self.assertEqual(checked["rejected"], {})
+        self.assertIn({"number": 2, "related": 1, "code": "POLARITY_REVIEW"}, checked["warnings"])
+
+    def test_distinct_content_advisory_only(self):
+        first = "Система повышает точность обработки медицинских данных при автоматическом обнаружении подозрительных изменений."
+        second = first.replace("повышает", "снижает")
+        checked = self.screen({1: first, 2: second})
+        self.assertEqual(checked["rejected"], {})
+        self.assertIn({"number": 2, "related": 1, "code": "SIMILARITY_REVIEW"}, checked["warnings"])
+
+    def test_missing_topic_anchors_are_advisory_not_automatic_rejection(self):
+        checked = self.screen({
+            1: "Мониторинг страниц использует хэши для выявления изменений содержимого.",
+            2: "Уведомления отправляются пользователю через электронную почту после проверки.",
+            3: "История обновлений хранится в структурированной базе для последующего анализа.",
+        })
+        self.assertEqual(checked["rejected"], {})
+        self.assertEqual(checked["topic_hits"], 0)
+        self.assertIn({"number": 1, "related": 3, "code": "TOPIC_ANCHOR_MISSING"}, checked["warnings"])
+        # A relevant subtopic may legitimately use no exact global topic words.
+        checked = self.screen({1: "Нейронные сети анализируют данные.",
+                               2: "Нейронные сети обучаются на примерах.",
+                               3: "Нейронные сети имеют разные архитектуры."}, section="нейронные сети")
+        self.assertEqual(checked["topic_hits"], 3)
+        self.assertFalse(checked["warnings"])
+
+    def test_repair_only_near_repeat_preserves_accepted_rows_and_privacy(self):
+        s = session(3)
+        calls, logs = [], []
+        def model(prompt, **kwargs):
+            calls.append(prompt)
+            if len(calls) == 1:
+                return True, {"answer": f"1. {self.ORIGINAL}\n2. {self.REPEAT}\n" + sample(3, 3)}
+            return good(prompt)
+        self.assertFalse(s.run(model, emit=logs.append))
+        self.assertEqual(s.last_error, "SEGMENT_NEAR_DUPLICATE")
+        self.assertEqual(set(s.staged), {1, 3})
+        self.assertEqual(s.feedback[2]["related"], 1)
+        self.assertTrue(s.run(model, emit=logs.append))
+        self.assertIn("пункты 2–2", calls[1])
+        self.assertIn("Пункт слишком похож на пункт 1", calls[1])
+        self.assertIn(self.ORIGINAL, calls[1])
+        self.assertNotIn(self.REPEAT, calls[1])
+        self.assertEqual(s.item_attempts, {1: 1, 2: 2, 3: 1})
+        self.assertTrue(all(self.ORIGINAL not in log and self.REPEAT not in log for log in logs))
+
+    def test_cross_block_repeat_does_not_change_committed_prefix(self):
+        s = session(12)
+        first = sample(1, 9) + f"\n10. {self.ORIGINAL}"
+        second = f"11. {self.REPEAT}\n" + sample(12, 12)
+        calls = []
+        def model(prompt, **kwargs):
+            calls.append(prompt)
+            if len(calls) == 1:
+                return True, {"answer": first}
+            if len(calls) == 2:
+                return True, {"answer": second}
+            return good(prompt)
+        self.assertFalse(s.run(model, emit=lambda _: None))
+        self.assertEqual(s.lines, first.splitlines())
+        self.assertEqual(set(s.staged), {12})
+        self.assertTrue(s.run(model, emit=lambda _: None))
+        self.assertEqual(s.lines[:10], first.splitlines())
+        self.assertIn("пункты 11–11", calls[2])
+
 
 
 class DispatchTests(unittest.TestCase):

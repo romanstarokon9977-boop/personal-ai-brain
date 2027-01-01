@@ -3800,7 +3800,8 @@ def run_local_numbered_list(session, chat_id, chat_domain="general"):
             print(("Повторить построение тематического плана: " if session.needs_outline and not session.outline
                    else "Повторить только непроверенные пункты: ") + local_segmented_list.RESUME)
     else:
-        print("Структура проверена; фактическая точность не подтверждена. В историю и память не записано.")
+        print(f"Лексический фильтр завершён; предупреждений: {len(session.quality_warnings)}.")
+        print("Структура проверена; смысловая уникальность, отсутствие противоречий и фактическая точность не гарантированы. В историю и память не записано.")
     return ok
 
 

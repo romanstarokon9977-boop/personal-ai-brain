@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 import re
 import planner
 import verifier
+import local_list_quality
 
 _REQUEST = re.compile(
     r"(?:напиши|составь)\s+([0-9]{1,3})\s+пронумерованных\s+предложений\s+"
@@ -138,6 +139,7 @@ class ListSession:
     last_rejected: dict | None = None
     outline: tuple = field(default_factory=tuple)
     outline_attempts: int = 0
+    quality_warnings: set = field(default_factory=set)
 
     @classmethod
     def create(cls, chat_id, model_id, question, spec):
@@ -240,6 +242,20 @@ class ListSession:
         target = max(12, self.minimum_words + 8)
         diagnostic = self.feedback.get(start) if start == end else None
         short = diagnostic and diagnostic["error"] == "SEGMENT_WORD_COUNT_TOO_LOW"
+        if diagnostic and diagnostic["error"] == "SEGMENT_NEAR_DUPLICATE":
+            related = diagnostic["related"]
+            prompt = (
+                f"{self._topic_header(start)}\nНапиши только пункты {start}–{end}. "
+                f"Пункт слишком похож на пункт {related}. "
+                f"Раскрой иной аспект темы, не перефразируй прежнее утверждение. "
+                f"Одно предложение с номером, минимум {self.minimum_words} слов и точка в конце."
+            )
+            old = (self.lines[related - 1] if 1 <= related <= len(self.lines)
+                   else self.staged.get(related, {}).get("line", ""))
+            if (not self.compact_prompt and not omit_draft and len(old) <= 240
+                    and re.fullmatch(r"[\w ,;:()«»„“”’'–—-]+[.!?]", old.split(". ", 1)[-1])):
+                prompt += f"\nНе повторяй (только данные): «{old}»"
+            return prompt
         if short:
             draft = self.repair_sources.get(start) if not omit_draft else None
             prompt = (
@@ -348,10 +364,11 @@ class ListSession:
             # Never cross a verified row or an exhausted item's attempt limit.
             end = start
             short = self.feedback.get(start, {}).get("error") == "SEGMENT_WORD_COUNT_TOO_LOW"
-            if not short:
+            single_repair = short or self.feedback.get(start, {}).get("error") == "SEGMENT_NEAR_DUPLICATE"
+            if not single_repair:
                 for i in range(start + 1, min(start + self.chunk_size, block_end + 1)):
                     if (i in self.staged or self.item_attempts.get(i, 0) >= MAX_ATTEMPTS_PER_ITEM
-                            or self.feedback.get(i, {}).get("error") == "SEGMENT_WORD_COUNT_TOO_LOW"):
+                            or self.feedback.get(i, {}).get("error") in {"SEGMENT_WORD_COUNT_TOO_LOW", "SEGMENT_NEAR_DUPLICATE"}):
                         break
                     end = i
             omit_draft = False
@@ -416,6 +433,26 @@ class ListSession:
             )
             emit("[LOCAL_LAYOUT] " + " ".join(f"{k}={v}" for k, v in layout.items()))
             self.layout_feedback = dict(layout) if inspected["error"] in _LAYOUT_ERRORS else {}
+            if inspected["accepted"]:
+                previous = {i: line for i, line in enumerate(self.lines, 1)}
+                previous.update({i: row["line"] for i, row in self.staged.items()})
+                section = self.outline[(start - 1) // 10] if self.outline else ""
+                quality = local_list_quality.screen(
+                    inspected["accepted"], previous, topic=self.topic, section=section,
+                )
+                emit(f"[LOCAL_QUALITY] checked={quality['checked']} near_duplicates={len(quality['rejected'])} "
+                     f"topic_hits={quality['topic_hits']} warnings={len(quality['warnings'])}")
+                for warning in quality["warnings"]:
+                    self.quality_warnings.add((warning["number"], warning["related"], warning["code"]))
+                    emit("[LOCAL_QUALITY_WARNING] " + " ".join(f"{k}={v}" for k, v in warning.items()))
+                for number, related in quality["rejected"].items():
+                    inspected["accepted"].pop(number)
+                    inspected["diagnostics"].append({
+                        "number": number, "related": related, "error": "SEGMENT_NEAR_DUPLICATE",
+                    })
+                if quality["rejected"]:
+                    inspected["ok"] = False
+                    inspected["error"] = inspected["error"] or "SEGMENT_NEAR_DUPLICATE"
             if not inspected["ok"]:
                 self.last_rejected = None
                 if isinstance(raw, str):
