@@ -200,6 +200,37 @@ def build_local_numbered_plan(goal: str, count: int, minimum_words: int) -> Dict
     return validate_plan(goal, steps)
 
 
+
+_LOCAL_OUTLINE_ROW = re.compile(
+    r"([1-9][0-9]*)\. ([A-Za-zА-Яа-яЁёІіЇїЄєҐґ0-9]+(?:[-’'][A-Za-zА-Яа-яЁёІіЇїЄєҐґ0-9]+)*"
+    r"(?: [A-Za-zА-Яа-яЁёІіЇїЄєҐґ0-9]+(?:[-’'][A-Za-zА-Яа-яЁёІіЇїЄєҐґ0-9]+)*){1,5})\."
+)
+
+
+def validate_local_outline(text, count):
+    """Return inert topic labels, never actions or new acceptance criteria."""
+    if type(count) is not int or not 11 <= count <= 100:
+        raise PlanValidationError("INVALID_LOCAL_OUTLINE_COUNT")
+    expected = (count + 9) // 10
+    if not isinstance(text, str) or len(text) > 1200:
+        raise PlanValidationError("INVALID_LOCAL_OUTLINE_TEXT")
+    rows = text.rstrip("\n").split("\n")
+    if len(rows) != expected:
+        raise PlanValidationError("LOCAL_OUTLINE_COUNT_MISMATCH")
+    labels, keys = [], set()
+    for number, line in enumerate(rows, 1):
+        match = _LOCAL_OUTLINE_ROW.fullmatch(line)
+        if not match or match[1] != str(number) or len(match[2]) > 80:
+            raise PlanValidationError("LOCAL_OUTLINE_FORMAT_INVALID")
+        label = match[2]
+        key = tuple(sorted(label.casefold().replace("ё", "е").split()))
+        if key in keys:
+            raise PlanValidationError("LOCAL_OUTLINE_DUPLICATE")
+        keys.add(key)
+        labels.append(label)
+    return tuple(labels)
+
+
 def parse_plan_response(response_text: str, goal: str) -> Dict[str, Any]:
     """Извлекает JSON-план из ответа модели и строго валидирует его."""
     if not isinstance(response_text, str) or not response_text.strip():

@@ -3771,19 +3771,20 @@ def run_local_numbered_list(session, chat_id, chat_domain="general"):
         base.extend(_build_private_context_messages("LOCAL", session.topic, chat_domain, chat_id))
     print(f"[LOCAL_LIST_CONTEXT] scope={scope} optional_blocks={len(base) - 1}")
     grammar_confirmed = False
-    def execute(prompt, *, segment_spec):
+    def execute(prompt, *, segment_spec, outline=False):
         nonlocal grammar_confirmed
         if not session.matches(chat_id, state):
             return False, {"error": "LOCAL_SEGMENT_ROUTE_BLOCKED", "http_attempts": 0}
         ok, result = controller_execute(route, base + [{"role": "user", "content": prompt}],
                                         segmented=True, segment_spec=segment_spec,
-                                        probe_grammar=not grammar_confirmed)
+                                        probe_grammar=not grammar_confirmed, **({"outline": True} if outline else {}))
         if ok or (isinstance(result, dict) and result.get("http_attempts", 0) > 0):
             grammar_confirmed = True
         if ok and architecture_recall.unverified_local_tool_claim(result):
             return False, {"error": "LOCAL_UNVERIFIED_TOOL_CLAIM", "http_attempts": result.get("http_attempts", 1)}
         return ok, result
-    ok = session.run(execute, emit=lambda line: print(line, flush=True))
+    emit = lambda line: print(line, flush=True)
+    ok = session.prepare_outline(execute, emit=emit) and session.run(execute, emit=emit)
     print(session.status())
     if session.lines:
         print("\n".join(session.lines))
@@ -3796,7 +3797,8 @@ def run_local_numbered_list(session, chat_id, chat_domain="general"):
         if session.last_rejected is not None:
             print("Просмотр локального отклонённого текста: Покажи отклонённый ответ")
         if session.can_resume:
-            print("Повторить только непроверенные пункты: " + local_segmented_list.RESUME)
+            print(("Повторить построение тематического плана: " if session.needs_outline and not session.outline
+                   else "Повторить только непроверенные пункты: ") + local_segmented_list.RESUME)
     else:
         print("Структура проверена; фактическая точность не подтверждена. В историю и память не записано.")
     return ok
@@ -5798,11 +5800,16 @@ def ask_local_model(service, messages, tools=None):
             for config in LOCAL_SERVER_CONFIGS.values())):
         return False, {"error": "LOCAL_CONTINUATION_ROUTE_BLOCKED", "time": 0.0,
                        "http_attempts": 0}
+    outline = bool(budget and budget.get("outline") is True)
+    if outline and not segmented:
+        return False, {"error": "INVALID_LOCAL_OUTLINE_SPEC", "http_attempts": 0}
     if segmented:
         spec = budget.get("segment_spec")
+        if outline and not local_list_grammar.valid_outline_spec(spec):
+            return False, {"error": "INVALID_LOCAL_OUTLINE_SPEC", "http_attempts": 0}
         if not local_list_grammar.valid_spec(spec):
             return False, {"error": "INVALID_SEGMENT_GRAMMAR_SPEC", "http_attempts": 0}
-        payload["grammar"] = local_list_grammar.build(spec)
+        payload["grammar"] = local_list_grammar.build_outline(spec) if outline else local_list_grammar.build(spec)
     if budget and not tools:
         preflight = local_context_runtime.check_budget(service, messages, budget)
         print(local_context_runtime.format_preflight(preflight))
@@ -5839,6 +5846,8 @@ def ask_local_model(service, messages, tools=None):
             print("  [LOCAL_GUIDANCE] applied=False")
     read_timeout = LOCAL_MODEL_RESPONSE_TIMEOUT
     if generation is not None:
+        if outline and generation["fits"]:
+            generation = {**generation, "max_tokens": min(384, generation["max_tokens"])}
         print(local_generation_policy.format_policy(generation))
         if not generation["fits"]:
             return False, {"error": "LOCAL_CONTEXT_BUDGET_EXCEEDED", "time": 0.0,
@@ -5852,7 +5861,7 @@ def ask_local_model(service, messages, tools=None):
             print(f"  [LOCAL_GRAMMAR] probe_pass={supported}")
             if not supported:
                 return False, {"error": "LOCAL_GRAMMAR_UNAVAILABLE", "http_attempts": 0}
-        print(f"  [LOCAL_GRAMMAR] requested=True range={spec[0]}-{spec[1]} minimum_words={spec[2]}")
+        print(f"  [LOCAL_GRAMMAR] requested=True range={spec[0]}-{spec[1]} minimum_words={spec[2]} outline={outline}")
 
     started = time.time()
 
@@ -6385,7 +6394,7 @@ def _specialized_status_model_context(route, messages, tools):
 
 
 def controller_execute(route, messages, tools=None, *, continuation=False, segmented=False,
-                       segment_spec=None, probe_grammar=True):
+                       segment_spec=None, probe_grammar=True, outline=False):
     if not route:
         return False, {
             "error": "NO_MODEL_SELECTED",
@@ -6400,6 +6409,8 @@ def controller_execute(route, messages, tools=None, *, continuation=False, segme
         }
     if offline_mode.is_enabled() and layer != "LOCAL":
         return False, {"error": "OFFLINE_REMOTE_BLOCKED"}
+    if type(outline) is not bool or (outline and (not segmented or not local_list_grammar.valid_outline_spec(segment_spec))):
+        return False, {"error": "INVALID_LOCAL_OUTLINE_SPEC", "http_attempts": 0}
     if (segmented and not local_list_grammar.valid_spec(segment_spec)) or (not segmented and segment_spec is not None):
         return False, {"error": "INVALID_SEGMENT_GRAMMAR_SPEC", "http_attempts": 0}
     if segmented and (continuation or ACTIVE_MODE != "conversation"
@@ -6524,7 +6535,7 @@ def controller_execute(route, messages, tools=None, *, continuation=False, segme
             "window": config["ctx_size"], "char_fits": False,
             "context_chars": sum(len(str(m.get("content", ""))) for m in local_messages),
             "safe_budget": 0, "continuation": continuation, "segmented": segmented,
-            **({"segment_spec": segment_spec, "probe_grammar": probe_grammar} if segmented else {}),
+            **({"segment_spec": segment_spec, "probe_grammar": probe_grammar, "outline": outline} if segmented else {}),
         }}
         return PROVIDER_REGISTRY.execute(
             "LOCAL", model_id, local_messages, tools=None, service=service
