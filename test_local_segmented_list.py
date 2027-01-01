@@ -12,6 +12,7 @@ import local_segmented_list as lists
 import local_list_grammar as grammar
 import local_list_quality as quality
 import local_semantic_review as semantic
+import local_language_quality as language
 import local_context_runtime as context
 
 QUESTION = ("Напиши 100 пронумерованных предложений о принципах работы искусственного интеллекта. "
@@ -898,6 +899,101 @@ class SemanticReviewTests(unittest.TestCase):
             self.assertFalse(brain.controller_execute({"layer": "LOCAL", "model": "qwen3"}, [],
                              segmented=True, segment_spec=(1, 1, 1), review=True, tools=[{}])[0])
             execute.assert_not_called()
+
+
+class LanguageQualityTests(unittest.TestCase):
+    def test_embedded_mixed_alphabet_detected_but_technical_names_preserved(self):
+        rows = {
+            1: {"line": "1. Работа предfrontальной коры связана с вниманием."},
+            2: {"line": "2. Эта mоdel используется для тестирования."},
+            3: {"line": "3. AI-системы используют Qwen3 и Python."},
+            4: {"line": "4. СберID поддерживает идентификацию."},
+            5: {"line": "5. В исследовании обсуждается нейроAI."},
+        }
+        checked = language.scan(rows, topic="нейроAI")
+        self.assertEqual(checked["rejected"], {1: "SEGMENT_MIXED_SCRIPT", 2: "SEGMENT_MIXED_SCRIPT"})
+        self.assertEqual(checked["warnings"], [{"number": 4, "related": 0, "code": "MIXED_SCRIPT_REVIEW"}])
+        self.assertEqual(checked["checked"], 5)
+
+    def test_explicit_topic_token_not_silently_changed(self):
+        row = {1: {"line": "1. Термин предfrontальной рассматривается как пример смешения алфавитов."}}
+        self.assertEqual(language.scan(row, topic="слово предfrontальной")["rejected"], {})
+        self.assertFalse(language.scan(row, topic="слово предfrontальной")["warnings"])
+
+    def test_epistemic_markers_advisory_not_factual_verdict(self):
+        rows = {
+            1: {"line": "1. Без самосознания человек не может развивать личность."},
+            2: {"line": "2. Согласно этой философии человек всегда сохраняет внутреннюю свободу."},
+            3: {"line": "3. Сумма двух чётных целых чисел всегда чётна."},
+            4: {"line": "4. Гипотеза предполагает связь между вниманием и восприятием."},
+        }
+        result = language.scan(rows, topic="сознание")
+        self.assertFalse(result["rejected"])
+        self.assertEqual([(w["number"], w["code"]) for w in result["warnings"]],
+                         [(1, "ABSOLUTE_CLAIM_REVIEW"), (2, "ATTRIBUTED_ABSOLUTE_REVIEW"),
+                          (3, "ABSOLUTE_CLAIM_REVIEW")])
+
+    def test_selective_mixed_script_repair_no_extra_model_required(self):
+        s = session(3)
+        bad = "2. Сознание связано с активностью предfrontальной коры мозга и обработкой информации во многих нейронных сетях."
+        repaired = bad.replace("предfrontальной", "префронтальной")
+        calls, logs = [], []
+        def execute(prompt, **kwargs):
+            calls.append((prompt, kwargs["segment_spec"]))
+            return (True, {"answer": "\n".join((sample(1, 1), bad, sample(3, 3)))}
+                    if len(calls) == 1 else {"answer": repaired})
+        self.assertFalse(s.run(execute, emit=logs.append))
+        self.assertEqual(s.last_error, "SEGMENT_MIXED_SCRIPT")
+        self.assertEqual(set(s.staged), {1, 3})
+        self.assertTrue(s.run(execute, emit=logs.append))
+        self.assertEqual(calls[1][1], (2, 2, 12))
+        self.assertIn("Исправь язык", calls[1][0])
+        self.assertIn(bad.split(". ", 1)[1], calls[1][0])
+        self.assertEqual(s.lines[1], repaired)
+        self.assertEqual(s.language_checked, 4)
+        self.assertEqual(s.review_attempts, 0)
+        self.assertTrue(all("предfrontальной" not in line for line in logs))
+
+    def test_model_language_verdict_repaired_and_checked_within_existing_budget(self):
+        s = session(1)
+        raw = "1. Сознание — это процесс, при котором человек осознаёт себя как существующее субъекта в мире."
+        fixed = raw.replace("существующее субъекта", "существующего субъекта")
+        execute = MagicMock(side_effect=[(True, {"answer": raw}), (True, {"answer": fixed})])
+        review = MagicMock(side_effect=[(True, {"answer": "LANGUAGE_ERROR"}), (True, {"answer": "OK"})])
+        self.assertFalse(s.run(execute, emit=lambda _: None, review=review))
+        self.assertEqual(s.last_error, "SEGMENT_LANGUAGE_ERROR")
+        self.assertEqual(s.repair_sources[1], raw.split(". ", 1)[1])
+        self.assertTrue(s.run(execute, emit=lambda _: None, review=review))
+        self.assertEqual(s.lines, [fixed])
+        self.assertEqual(s.review_attempts, 2)
+        self.assertEqual(s.reviewed_count, 1)
+        self.assertEqual(s.item_attempts, {1: 2})
+
+    def test_overclaim_is_reported_not_silently_rewritten(self):
+        s = session(1)
+        raw = "1. Без самосознания человек не может развивать личность, формировать моральные установки или достигать внутренней гармонии."
+        execute = MagicMock(return_value=(True, {"answer": raw}))
+        review = MagicMock(return_value=(True, {"answer": "OVERCLAIM"}))
+        self.assertTrue(s.run(execute, emit=lambda _: None, review=review))
+        self.assertEqual(s.lines, [raw])
+        self.assertEqual(s.reviewed_count, 0)
+        self.assertEqual(s.review_unresolved, 1)
+        self.assertIn((1, "ABSOLUTE_CLAIM_REVIEW"), s.language_warnings)
+        self.assertIn((1, "SEMANTIC_OVERCLAIM"), s.language_warnings)
+        execute.assert_called_once()
+        review.assert_called_once()
+
+    def test_review_prioritizes_unattributed_certainty_and_uses_fixed_labels(self):
+        rows = {1: {"line": sample(1, 1)},
+                2: {"line": "2. Система всегда безошибочно принимает решения при выполнении любых сложных задач."}}
+        warnings = language.scan(rows, topic="ИИ")["warnings"]
+        candidate = semantic.choose(rows, {}, warnings, topic="ИИ")
+        self.assertEqual(candidate["number"], 2)
+        self.assertEqual(semantic.verdict(True, {"answer": "LANGUAGE_ERROR"}, candidate), "LANGUAGE_ERROR")
+        self.assertEqual(semantic.verdict(True, {"answer": "OVERCLAIM"}, candidate), "OVERCLAIM")
+        self.assertIn('"LANGUAGE_ERROR"', grammar.build_review((1, 1, 1)))
+        self.assertIn('"OVERCLAIM"', grammar.build_review((1, 1, 1)))
+        self.assertIn("гипотез", session(1)._prompt(1, 1))
 
 
 class DispatchTests(unittest.TestCase):

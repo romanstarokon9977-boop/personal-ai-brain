@@ -3802,9 +3802,13 @@ def run_local_numbered_list(session, chat_id, chat_domain="general"):
                    else "Повторить только непроверенные пункты: ") + local_segmented_list.RESUME)
     else:
         print(f"Лексический фильтр завершён; предупреждений: {len(session.quality_warnings)}.")
+        print(f"Языковой фильтр: проверок строк {session.language_checked}; "
+              f"языковых и эпистемических предупреждений: {len(session.language_warnings)}.")
+        for number, code in sorted(session.language_warnings):
+            print(f"  Пункт {number}: {code} (требует проверки, не доказанная ошибка).")
         print(f"Выборочная семантическая проверка: {session.reviewed_count}/{session.count}; "
               f"запросов: {session.review_attempts}; неопределённых результатов: {session.review_unresolved}.")
-        print("Структура проверена; смысловая уникальность, отсутствие противоречий и фактическая точность не гарантированы. В историю и память не записано.")
+        print("Структура проверена; грамотность, смысловая уникальность, отсутствие противоречий и фактическая точность не гарантированы. В историю и память не записано.")
     return ok
 
 

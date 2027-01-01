@@ -33,6 +33,8 @@ def choose(accepted, previous, warnings, *, topic, section="", preferred=()):
     known = {n: line for n, line in previous.items() if _safe(line)}
     priority = {w["number"]: w for w in warnings
                 if w["code"] in {"POLARITY_REVIEW", "SIMILARITY_REVIEW"}}
+    language_priority = {w["number"] for w in warnings
+                         if w["code"] in {"MIXED_SCRIPT_REVIEW", "ABSOLUTE_CLAIM_REVIEW"}}
     preferred = set(preferred)
     choices = []
     for number, row in sorted(accepted.items()):
@@ -53,7 +55,7 @@ def choose(accepted, previous, warnings, *, topic, section="", preferred=()):
         if advisory and advisory["related"] in peers:
             related = advisory["related"]
         missing = bool(anchors and not anchors.intersection(quality._profile(line)[0]))
-        rank = (number in preferred, bool(advisory), overlap >= 0.35, missing, overlap, -number)
+        rank = (number in preferred, bool(advisory), number in language_priority, overlap >= 0.35, missing, overlap, -number)
         choices.append((rank, number, line, related, peers.get(related)))
         known[number] = line
     if not choices:
@@ -81,7 +83,9 @@ def prompt(topic, section, candidate):
         "OK — явных проблем нет. UNCERTAIN — недостаточно контекста или сомнение. "
         "Разные аспекты общей темы, местоимения и уточнения сами по себе не ошибки. "
         "Без пункта сравнения не выбирай DUPLICATE или CONTRADICTION. "
-        "Не оценивай фактическую истинность без источников. Только код."
+        "LANGUAGE_ERROR — явная ошибка грамматики или написания, не стиль и не специальный термин. "
+        "OVERCLAIM — неоправданно категоричная формулировка, например гипотеза или философский взгляд как доказанный факт. "
+        "Не объявляй истинность или ложность без источников; атрибутированное мнение не ошибка само по себе. Только код."
     )
 
 
