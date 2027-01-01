@@ -3759,10 +3759,17 @@ def run_local_numbered_list(session, chat_id, chat_domain="general"):
         print("LOCAL: список доступен только в исходном чате и с той же ручной моделью.")
         return False
     route = {"model": session.model_id, "layer": "LOCAL"}
-    # Fetch relevant context once; all segments share the same bounded prefix.
+    # A self-contained topic needs no ambient memory, other chats or skills.
+    # Explicit references retain the existing private retrieval route, but
+    # only the topic is used as the retrieval query (not format/count words).
+    # Mandatory Moral Core and owner moral rules remain independently enforced
+    # by controller_execute for every dispatch.
     base = [{"role": "system", "content": moral_core.build_system_instruction(
         moral_core.BASE_SYSTEM_INSTRUCTION)}]
-    base.extend(_build_private_context_messages("LOCAL", session.goal, chat_domain, chat_id))
+    scope = local_segmented_list.context_scope(session.topic)
+    if scope == "referenced":
+        base.extend(_build_private_context_messages("LOCAL", session.topic, chat_domain, chat_id))
+    print(f"[LOCAL_LIST_CONTEXT] scope={scope} optional_blocks={len(base) - 1}")
     grammar_confirmed = False
     def execute(prompt, *, segment_spec):
         nonlocal grammar_confirmed
