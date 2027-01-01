@@ -41,6 +41,10 @@ import time
 from contextvars import ContextVar
 import json
 import offline_mode
+import terminal_ui
+
+if __name__ == "__main__":
+    terminal_ui.configure(diagnostics="--debug" in sys.argv[1:])
 
 # Install the offline guard before other Brain modules are imported.
 if __name__ == "__main__" and "--offline" in sys.argv[1:]:
@@ -3020,7 +3024,7 @@ def start_local_server(name):
     keep_port = config.get("port")
     cleaned = cleanup_llama_servers(keep_port=keep_port)
     if cleaned > 0:
-        print(f"  🧹 Очищено зависших серверов: {cleaned}")
+        terminal_ui.diagnostic(f"  🧹 Очищено зависших серверов: {cleaned}")
 
     if name in LOCAL_SERVER_PROCESSES:
         proc = LOCAL_SERVER_PROCESSES[name]
@@ -3040,7 +3044,7 @@ def start_local_server(name):
     # затем всегда поднимаем свой через subprocess.Popen.
     _phantoms = _stop_local_llama_by_config(name)
     if _phantoms > 0:
-        print(f"  🧹 Остановлено фантомов LOCAL: {_phantoms}")
+        terminal_ui.diagnostic(f"  🧹 Остановлено фантомов LOCAL: {_phantoms}")
         time.sleep(1)
 
     llama_bin = os.path.expanduser("~/llama.cpp/build/bin/llama-server")
@@ -3083,7 +3087,7 @@ def start_local_server(name):
             close_fds=True,
         )
         LOCAL_SERVER_PROCESSES[name] = proc
-        print(f"  🚀 {name}: запущен (PID {proc.pid})")
+        terminal_ui.diagnostic(f"  🚀 {name}: запущен (PID {proc.pid})")
 
         for _ in range(90):
             time.sleep(1)
@@ -3119,12 +3123,12 @@ def recover_dead_local_server(name, service):
     if previous is not None and now - previous < 120:
         return False
     _LOCAL_RECOVERY_AT[name] = now
-    print("  [LOCAL_RECOVERY] owned_process_exited; restart_attempt=1")
+    terminal_ui.diagnostic("  [LOCAL_RECOVERY] owned_process_exited; restart_attempt=1")
     try:
         ready = start_local_server(name)
     except Exception:
         ready = False
-    print(f"  [LOCAL_RECOVERY] ready={bool(ready)}")
+    terminal_ui.diagnostic(f"  [LOCAL_RECOVERY] ready={bool(ready)}")
     return bool(ready)
 
 
@@ -3140,7 +3144,7 @@ def stop_local_server(name=None):
                 proc.wait(timeout=5)
             except Exception:
                 proc.kill()
-            print(f"  🛑 {n}: остановлен")
+            terminal_ui.diagnostic(f"  🛑 {n}: остановлен")
             del LOCAL_SERVER_PROCESSES[n]
 
 
@@ -3720,12 +3724,12 @@ def handle_offline_command(action):
     mcp_bridge.mcp_stop()
     if MOBILE_DASHBOARD_HANDLE is not None:
         handle_mobile_dashboard_stop_command()
-    print("OFFLINE: внешние маршруты заблокированы; выбираю Qwen3.")
+    print("Автономный режим · запуск Qwen3…")
     if not start_local_server("qwen3"):
         print("Qwen3 недоступна. OFFLINE сохранён; облачного резерва нет.")
         return {"ok": False, "error": "LOCAL_SERVER_START_FAILED", "enabled": True}
     controller_lock_manual("qwen3", "LOCAL")
-    print("Qwen3 активна. OFFLINE включён.")
+    print("✓ Qwen3 готова · OFFLINE")
     return {"ok": True, "enabled": True}
 
 
@@ -3777,14 +3781,20 @@ def run_local_numbered_list(session, chat_id, chat_domain="general"):
     scope = local_segmented_list.context_scope(session.topic)
     if scope == "referenced":
         base.extend(_build_private_context_messages("LOCAL", session.topic, chat_domain, chat_id))
-    print(f"[LOCAL_LIST_CONTEXT] scope={scope} optional_blocks={len(base) - 1}")
+    terminal_ui.diagnostic(f"[LOCAL_LIST_CONTEXT] scope={scope} optional_blocks={len(base) - 1}")
     grammar_confirmed = False
     emit = lambda line: print(line, flush=True)
+    diagnostics = terminal_ui.diagnostics_enabled()
     live = local_live_control.LiveInput(session, emit=emit)
     if live.enabled:
-        emit("Управление во время генерации: «Сколько осталось?», «Приостанови выполнение», "
-             "«Продолжай выполнение», «Покажи результат на данный момент», «Останови выполнение». "
-             "Пауза и остановка — после текущего запроса.")
+        if diagnostics:
+            emit("Управление во время генерации: «Сколько осталось?», «Приостанови выполнение», "
+                 "«Продолжай выполнение», «Покажи результат на данный момент», «Останови выполнение». "
+                 "Пауза и остановка — после текущего запроса.")
+        else:
+            emit("Brain · подготовка списка. Доступны: прогресс, пауза, продолжение, остановка.")
+    def on_verified(rows):
+        emit("\n" + "\n".join(rows) + "\n")
     def execute(prompt, *, segment_spec, outline=False, review=False):
         nonlocal grammar_confirmed
         if not session.matches(chat_id, state):
@@ -3798,9 +3808,19 @@ def run_local_numbered_list(session, chat_id, chat_domain="general"):
         if ok and architecture_recall.unverified_local_tool_claim(result):
             return False, {"error": "LOCAL_UNVERIFIED_TOOL_CLAIM", "http_attempts": result.get("http_attempts", 1)}
         return ok, result
-    ok = session.prepare_outline(execute, emit=emit) and session.run(execute, emit=emit, review=execute)
+    trace = emit if diagnostics else terminal_ui.diagnostic
+    ok = session.prepare_outline(execute, emit=trace) and session.run(
+        execute, emit=trace, review=execute, on_verified=None if diagnostics else on_verified
+    )
     session.halt_at_boundary()
-    print(session.partial_report())
+    if diagnostics:
+        print(session.partial_report())
+    elif not ok:
+        # Committed blocks were already shown. Show accepted staged rows once,
+        # never rejected or unfinished model text.
+        if session.staged:
+            print("\n".join(row["line"] for _, row in sorted(session.staged.items())))
+        print(session.status())
     if not ok:
         if session.last_error == "LOCAL_LIST_PAUSED":
             print("Список приостановлен. Проверенные пункты сохранены в RAM. Продолжи выполнение.")
@@ -3819,15 +3839,21 @@ def run_local_numbered_list(session, chat_id, chat_domain="general"):
             print(("Повторить построение тематического плана: " if session.needs_outline and not session.outline
                    else "Повторить только непроверенные пункты: ") + local_segmented_list.RESUME)
     else:
-        print(f"Лексический фильтр завершён; предупреждений: {len(session.quality_warnings)}.")
-        print(f"Языковой фильтр: проверок строк {session.language_checked}; "
-              f"языковых и эпистемических предупреждений: {len(session.language_warnings)}.")
+        terminal_ui.diagnostic(f"Лексический фильтр завершён; предупреждений: {len(session.quality_warnings)}.")
+        terminal_ui.diagnostic(f"Языковой фильтр: проверок строк {session.language_checked}; "
+                               f"языковых и эпистемических предупреждений: {len(session.language_warnings)}.")
         for number, code in sorted(session.language_warnings):
-            print(f"  Пункт {number}: {code} (требует проверки, не доказанная ошибка).")
-        print(f"Выборочная семантическая проверка: {session.reviewed_count}/{session.count}; "
-              f"запросов: {session.review_attempts}; пропусков этапа: {session.review_skipped}; "
-              f"неопределённых результатов: {session.review_unresolved}.")
-        print("Структура проверена; грамотность, смысловая уникальность, отсутствие противоречий и фактическая точность не гарантированы. В историю и память не записано.")
+            terminal_ui.diagnostic(f"  Пункт {number}: {code} (требует проверки, не доказанная ошибка).")
+        terminal_ui.diagnostic(f"Выборочная семантическая проверка: {session.reviewed_count}/{session.count}; "
+                               f"запросов: {session.review_attempts}; пропусков этапа: {session.review_skipped}; "
+                               f"неопределённых результатов: {session.review_unresolved}.")
+        if diagnostics:
+            print("Структура проверена; грамотность, смысловая уникальность, отсутствие противоречий и фактическая точность не гарантированы. В историю и память не записано.")
+        else:
+            print(f"✓ Готово · {len(session.lines)}/{session.count}")
+            if session.quality_warnings or session.language_warnings or session.review_unresolved:
+                print("⚠ Есть замечания к качеству; факты требуют проверки.")
+            print("Проверена структура, не достоверность фактов. В память не записано.")
     return ok
 
 
@@ -3845,7 +3871,7 @@ def main():
     try:
         if offline_mode.is_enabled():
             _update_result = {}
-            print("OFFLINE: автообновление GitHub пропущено.")
+            terminal_ui.diagnostic("OFFLINE: автообновление GitHub пропущено.")
         else:
             import brain_auto_update
             _update_result = brain_auto_update.apply_update_if_safe()
@@ -3920,7 +3946,7 @@ def main():
 
     # OFFLINE does not launch the optional external Node runtime.
     if offline_mode.is_enabled():
-        print("OFFLINE: внешний процесс MCP не запущен; локальные native-функции доступны.")
+        terminal_ui.diagnostic("OFFLINE: внешний процесс MCP не запущен; локальные native-функции доступны.")
     else:
         mcp_bridge.mcp_start()
 
@@ -3928,7 +3954,7 @@ def main():
     # Инициализация долговременной памяти
     try:
         memory_data = load_memory()
-        print(f"🧠 Память загружена: {len(memory_data.get('entries', []))} записей")
+        terminal_ui.diagnostic(f"🧠 Память загружена: {len(memory_data.get('entries', []))} записей")
     except Exception as e:
         print(f"⚠️ Ошибка загрузки памяти: {e}")
 
@@ -3954,23 +3980,11 @@ def main():
 
     print()
 
-    print("=" * 64)
-    print("🧠 PERSONAL AI BRAIN")
-    print("   Demo v1.0")
-    print("=" * 64)
-
-    print()
-
+    print("─" * 32)
+    print("🧠 Personal AI Brain · v1.0")
+    print("─" * 32)
     print("Персональный AI-ассистент")
-    print("Автовыбор модели · Память · Инструменты · Многострочный ввод: long")
-
-    print()
-
-    print("🟢 Brain готов к работе")
-
-    print()
-
-    print("Подсказка: введи «меню команд», чтобы открыть справочник.")
+    print("«Меню команд» — справка")
 
     _active_chat = chat_system.load_or_create_active_chat()
     _active_chat_id = _active_chat.get("id") if _active_chat else None
@@ -3998,7 +4012,7 @@ def main():
     # --------------------------------------------------------
 
     if offline_mode.is_enabled():
-        print("OFFLINE: облачный прогрев пропущен.")
+        terminal_ui.diagnostic("OFFLINE: облачный прогрев пропущен.")
         handle_offline_command("on")
     else:
         print()
@@ -4114,7 +4128,7 @@ def main():
                 question = _text
                 command = question.lower()
                 if "\n" in question:
-                    print(f"\n📝 Автоматически объединено строк: {question.count(chr(10)) + 1}")
+                    terminal_ui.diagnostic(f"\n📝 Автоматически объединено строк: {question.count(chr(10)) + 1}")
 
         # ----------------------------------------------------
         # [20] LONG — многострочный ввод (защита от bracketed paste)
@@ -5180,9 +5194,12 @@ def main():
                 actual_model.split("/")[-1].replace(":free", "")
             )
 
-            print("─" * 64)
-            print(f"✓ Готово · {elapsed:.2f} сек. · {_model_display}")
-            print("─" * 64)
+            if terminal_ui.diagnostics_enabled():
+                print("─" * 64)
+                print(f"✓ Готово · {elapsed:.2f} сек. · {_model_display}")
+                print("─" * 64)
+            else:
+                print("\nBrain:")
             print()
 
             # P1.2: Verifier v2 — observe only, не влияет на поведение.
@@ -5803,7 +5820,7 @@ def _local_pilot_context_metrics(service, messages, tools):
                     tokens = len(values)
         except (requests.RequestException, ValueError, AttributeError):
             pass
-        print(f"  [LOCAL_CONTEXT] {label}: chars={len(content)}, tokens={tokens}")
+        terminal_ui.diagnostic(f"  [LOCAL_CONTEXT] {label}: chars={len(content)}, tokens={tokens}")
 
 
 def ask_local_model(service, messages, tools=None):
@@ -5849,7 +5866,7 @@ def ask_local_model(service, messages, tools=None):
             payload["temperature"] = 0
     if budget and not tools:
         preflight = local_context_runtime.check_budget(service, messages, budget)
-        print(local_context_runtime.format_preflight(preflight))
+        terminal_ui.diagnostic(local_context_runtime.format_preflight(preflight))
         if not preflight["fits"]:
             return False, {"error": "LOCAL_CONTEXT_BUDGET_EXCEEDED",
                            "time": 0.0, "http_attempts": 0,
@@ -5877,15 +5894,15 @@ def ask_local_model(service, messages, tools=None):
         if guided_generation is not None and guided_generation["fits"]:
             messages, preflight, generation = guided, guided_preflight, guided_generation
             payload["messages"] = messages
-            print(local_context_runtime.format_preflight(preflight))
-            print("  [LOCAL_GUIDANCE] applied=True")
+            terminal_ui.diagnostic(local_context_runtime.format_preflight(preflight))
+            terminal_ui.diagnostic("  [LOCAL_GUIDANCE] applied=True")
         else:
-            print("  [LOCAL_GUIDANCE] applied=False")
+            terminal_ui.diagnostic("  [LOCAL_GUIDANCE] applied=False")
     read_timeout = LOCAL_MODEL_RESPONSE_TIMEOUT
     if generation is not None:
         if (outline or review) and generation["fits"]:
             generation = {**generation, "max_tokens": min(24 if review else 384, generation["max_tokens"])}
-        print(local_generation_policy.format_policy(generation))
+        terminal_ui.diagnostic(local_generation_policy.format_policy(generation))
         if not generation["fits"]:
             return False, {"error": "LOCAL_CONTEXT_BUDGET_EXCEEDED", "time": 0.0,
                            "http_attempts": 0, "local_generation": generation}
@@ -5895,10 +5912,10 @@ def ask_local_model(service, messages, tools=None):
     if segmented:
         if budget.get("probe_grammar", True):
             supported = local_list_grammar.probe(service)
-            print(f"  [LOCAL_GRAMMAR] probe_pass={supported}")
+            terminal_ui.diagnostic(f"  [LOCAL_GRAMMAR] probe_pass={supported}")
             if not supported:
                 return False, {"error": "LOCAL_GRAMMAR_UNAVAILABLE", "http_attempts": 0}
-        print(f"  [LOCAL_GRAMMAR] requested=True range={spec[0]}-{spec[1]} minimum_words={spec[2]} outline={outline} review={review}")
+        terminal_ui.diagnostic(f"  [LOCAL_GRAMMAR] requested=True range={spec[0]}-{spec[1]} minimum_words={spec[2]} outline={outline} review={review}")
 
     started = time.time()
 
@@ -5975,8 +5992,8 @@ def ask_local_model(service, messages, tools=None):
         # Do not treat an incomplete answer/plan as success or persist it as a fact.
         performance = local_context_runtime.performance_metrics(data)
         numeric_metrics = local_context_runtime.format_performance(performance)
-        print(numeric_metrics)
-        print(f"  [LOCAL_LIMIT] elapsed_s={elapsed:.2f}")
+        terminal_ui.diagnostic(numeric_metrics)
+        terminal_ui.diagnostic(f"  [LOCAL_LIMIT] elapsed_s={elapsed:.2f}")
         # Persist only allowlisted numeric diagnostics, not prompt or partial text.
         try:
             with open(BRAIN_LOG_FILE, "a", encoding="utf-8") as f:
@@ -6009,7 +6026,7 @@ def ask_local_model(service, messages, tools=None):
 
     performance = local_context_runtime.performance_metrics(data)
     if preflight is not None:
-        print(local_context_runtime.format_performance(performance))
+        terminal_ui.diagnostic(local_context_runtime.format_performance(performance))
 
     return True, {
         "answer": answer,
@@ -6029,15 +6046,28 @@ def ask_local_model(service, messages, tools=None):
 
 
 def _openrouter_provider_call(model_id, messages, tools=None, service=None):
-    return ask_model(model_id, messages, tools=tools)
+    with terminal_ui.waiting():
+        return ask_model(model_id, messages, tools=tools)
 
 
 def _gemini_provider_call(model_id, messages, tools=None, service=None):
-    return ask_gemini_model(model_id, messages, tools=tools)
+    with terminal_ui.waiting():
+        return ask_gemini_model(model_id, messages, tools=tools)
 
 
 def _local_provider_call(model_id, messages, tools=None, service=None):
-    return ask_local_model(service, messages, tools=tools)
+    budget = (service or {}).get("_local_context_budget") or {}
+    label = "Готовлю ответ"
+    if budget.get("outline"):
+        label = "Составляю план"
+    elif budget.get("review"):
+        label = "Проверяю результат"
+    elif budget.get("segmented"):
+        spec = budget.get("segment_spec")
+        if isinstance(spec, (tuple, list)) and len(spec) == 3:
+            label = f"Готовлю пункты {spec[0]}–{spec[1]}"
+    with terminal_ui.waiting(label):
+        return ask_local_model(service, messages, tools=tools)
 
 
 PROVIDER_REGISTRY = ProviderRegistry()
@@ -6549,7 +6579,7 @@ def controller_execute(route, messages, tools=None, *, continuation=False, segme
             messages, LOCAL_PROFILE_PREFIX
         )
         if _projection["applied"]:
-            print(f"  [LOCAL_PREFIX] history_omitted={_projection['history_omitted']}")
+            terminal_ui.diagnostic(f"  [LOCAL_PREFIX] history_omitted={_projection['history_omitted']}")
     if continuation or segmented:
         # The captured final context is already bounded and contains protected
         # instructions. Refresh gates above, but never trim the partial answer.
@@ -6588,7 +6618,7 @@ def controller_execute(route, messages, tools=None, *, continuation=False, segme
     try:
         prepared_messages, cm_diag = context_manager.prepare_context(messages, layer)
         _ui_pct = min(max(round(float(cm_diag.get("used_pct", 0)), 1), 0), 100)
-        print(f"📊 Контекст: {int(round(_ui_pct))}%")
+        terminal_ui.diagnostic(f"📊 Контекст: {int(round(_ui_pct))}%")
         # Ф3 (BUG#11): телеметрия CM в brain.log ВСЕГДА — механизм log_decision
         # (time.strftime, append utf-8, молча пропускает при ошибке записи).
         try:
