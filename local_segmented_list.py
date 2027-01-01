@@ -202,7 +202,8 @@ class ListSession:
         return self.status() + ("\n" + "\n".join(rows) if rows else "\nПроверенных пунктов пока нет.")
 
     def request_control(self, action):
-        if action not in {"pause", "stop"} or self.completed or self.control_request == "stop":
+        if (action not in {"pause", "stop"} or self.completed or self.control_request == "stop"
+                or (action == "pause" and not self.can_resume)):
             return False
         self.control_request = action
         return True
@@ -226,6 +227,8 @@ class ListSession:
         if self.control_request == "pause":
             if self.can_resume:
                 self.last_error = "LOCAL_LIST_PAUSED"
+            else:
+                self.control_request = None
             return True
         return False
 
@@ -399,7 +402,11 @@ class ListSession:
 
     def _review_candidate(self, inspected, previous, quality, section, block_start, review, emit):
         """Risk-triggered review, at most two requests per original block."""
-        if review is None or self.control_request is not None:
+        if review is None:
+            return
+        if self.control_request is not None:
+            self.review_skipped += 1
+            emit("[LOCAL_SEMANTIC] skipped=control_requested")
             return
         if context_scope(self.topic) != "standalone":
             self.review_skipped += 1
