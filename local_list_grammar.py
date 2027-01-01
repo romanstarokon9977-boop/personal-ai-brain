@@ -48,7 +48,7 @@ def build_outline(spec):
     ))
 
 
-REVIEW_LABELS = frozenset({"OK", "DUPLICATE", "OFF_TOPIC", "CONTRADICTION", "UNCERTAIN"})
+REVIEW_LABELS = frozenset({"OK", "DUPLICATE", "OFF_TOPIC", "CONTRADICTION", "UNCERTAIN", "LANGUAGE_ERROR", "OVERCLAIM"})
 
 
 def valid_review_spec(spec):
@@ -58,7 +58,7 @@ def valid_review_spec(spec):
 def build_review(spec):
     if not valid_review_spec(spec):
         raise ValueError("INVALID_LOCAL_REVIEW_SPEC")
-    return 'root ::= "OK" | "DUPLICATE" | "OFF_TOPIC" | "CONTRADICTION" | "UNCERTAIN"'
+    return 'root ::= "OK" | "DUPLICATE" | "OFF_TOPIC" | "CONTRADICTION" | "UNCERTAIN" | "LANGUAGE_ERROR" | "OVERCLAIM"'
 
 
 def probe(service):
