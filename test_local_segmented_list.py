@@ -457,11 +457,98 @@ class ExecutionTests(unittest.TestCase):
             self.assertTrue(brain.run_local_numbered_list(s, "chat-a", "work"))
             self.assertFalse(brain.run_local_numbered_list(s, "chat-b", "work"))
             self.assertEqual(execute.call_count, 3)
-            private.assert_called_once_with("LOCAL", QUESTION, "work", "chat-a")
+            private.assert_not_called()
             router.assert_not_called()
             save.assert_not_called()
             task.assert_not_called()
             facts.assert_not_called()
+
+
+class ListContextScopeTests(unittest.TestCase):
+    def test_standalone_general_topics_and_explicit_context_references(self):
+        for topic in ("ИИ", "принципах йоги", "сознании человека", "памяти человека",
+                      "мониторинге веб-страниц", "искусственном интеллекте"):
+            with self.subTest(topic=topic):
+                self.assertEqual(lists.context_scope(topic), "standalone")
+        for topic in ("моём проекте", "Personal AI Brain", "нашем плане",
+                      "твоих возможностях", "предыдущем ответе", "фактах из памяти",
+                      "этом проекте", "сохранённых записях"):
+            with self.subTest(topic=topic):
+                self.assertEqual(lists.context_scope(topic), "referenced")
+
+    def test_ai_topic_is_expanded_in_all_prompt_variants(self):
+        s = session(1)
+        self.assertEqual(s.topic, "ИИ")
+        self.assertIn("Тема: искусственный интеллект (ИИ).", s._prompt(1, 1))
+        s.feedback[1] = {"error": "SEGMENT_WORD_COUNT_TOO_LOW", "words": 10}
+        self.assertIn("Тема: искусственный интеллект (ИИ).", s._prompt(1, 1))
+        s.feedback.clear()
+        s.layout_feedback = {"actual_lines": 2, "expected_rows": 1, "numbered_rows": 1}
+        s.compact_prompt = True
+        self.assertIn("Тема: искусственный интеллект (ИИ).", s._prompt(1, 1))
+        self.assertEqual(lists.generation_topic("принципах ИИ"), "принципах ИИ")
+        self.assertEqual(s.goal, QUESTION)
+
+    def test_generic_topic_excludes_all_optional_private_blocks_even_in_project_domain(self):
+        question = "Напиши 25 предложений об ИИ, минимум 12 слов"
+        s = lists.ListSession.create("chat-a", "qwen3", question, lists.parse_request(question))
+        captured = []
+        def dispatch(route, msgs, **kwargs):
+            captured.append(msgs)
+            return good(msgs[-1]["content"])
+        with patch.dict(brain.state, LOCK), \
+                patch.object(brain, "ACTIVE_MODE", "conversation"), \
+                patch.object(brain, "get_relevant_memory", return_value="SYNTHETIC_WEB_MONITOR_FACT") as memory, \
+                patch.object(brain.context_personalization, "build_chat_history_context", return_value="SYNTHETIC_OTHER_CHAT") as history, \
+                patch.object(brain.skills_manager, "select_skills") as skills, \
+                patch.object(brain, "controller_execute", side_effect=dispatch), \
+                patch("builtins.print") as output:
+            self.assertTrue(brain.run_local_numbered_list(s, "chat-a", "development"))
+            memory.assert_not_called()
+            history.assert_not_called()
+            skills.assert_not_called()
+        self.assertEqual(len(captured), 3)
+        for messages in captured:
+            self.assertEqual([m["role"] for m in messages], ["system", "user"])
+            self.assertIn(brain.moral_core.MORAL_CORE_INSTRUCTIONS, messages[0]["content"])
+            self.assertIn("искусственный интеллект (ИИ)", messages[1]["content"])
+            self.assertNotIn("SYNTHETIC", str(messages))
+        self.assertIn("scope=standalone optional_blocks=0", str(output.call_args_list))
+
+    def test_explicit_context_reference_preserves_topic_only_local_retrieval(self):
+        question = "Напиши 5 предложений о моём проекте, минимум 12 слов"
+        s = lists.ListSession.create("chat-a", "qwen3", question, lists.parse_request(question))
+        private_block = {"role": "system", "name": "memory", "content": "SYNTHETIC_PROJECT_SOURCE"}
+        with patch.dict(brain.state, LOCK), \
+                patch.object(brain, "ACTIVE_MODE", "conversation"), \
+                patch.object(brain, "_build_private_context_messages", return_value=[private_block]) as retrieve, \
+                patch.object(brain, "controller_execute", return_value=(True, {"answer": sample(1, 5)})) as dispatch, \
+                patch("builtins.print") as output:
+            self.assertTrue(brain.run_local_numbered_list(s, "chat-a", "development"))
+            retrieve.assert_called_once_with("LOCAL", "моём проекте", "development", "chat-a")
+            self.assertIn(private_block, dispatch.call_args.args[1])
+            self.assertIn("scope=referenced optional_blocks=1", str(output.call_args_list))
+            self.assertNotIn("SYNTHETIC_PROJECT_SOURCE", str(output.call_args_list))
+
+    def test_standalone_context_does_not_disable_owner_moral_rules(self):
+        rule = "SYNTHETIC_OWNER_RULE"
+        snapshot = {"entries": [{"category": "moral_rules", "source": "user_explicit",
+                                "status": "active", "text": rule}]}
+        s = session(1)
+        msgs = [{"role": "system", "content": brain.moral_core.build_system_instruction(
+            brain.moral_core.BASE_SYSTEM_INSTRUCTION)}, {"role": "user", "content": s._prompt(1, 1)}]
+        with patch.dict(brain.state, LOCK), \
+                patch.object(brain, "ACTIVE_MODE", "conversation"), \
+                patch.object(brain, "_load_raw", return_value=snapshot), \
+                patch.object(brain.requests, "Session") as factory, \
+                patch.object(brain.PROVIDER_REGISTRY, "execute", return_value=(True, {"answer": sample(1, 1)})) as execute:
+            factory.return_value.__enter__.return_value.get.return_value.status_code = 200
+            ok, _ = brain.controller_execute({"layer": "LOCAL", "model": "qwen3"}, msgs,
+                                             segmented=True, segment_spec=(1, 1, 12))
+            self.assertTrue(ok)
+            sent = execute.call_args.args[2]
+            self.assertTrue(any(m.get("name") == "owner_moral_memory" and rule in m["content"] for m in sent))
+            self.assertFalse(any(m.get("name") in {"memory", "chat_recall", "skill_guidance"} for m in sent))
 
 
 class DispatchTests(unittest.TestCase):
