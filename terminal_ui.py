@@ -35,17 +35,28 @@ def waiting(label="Готовлю ответ"):
     Plain lines never overwrite an interactive control command with ANSI
     cursor movement. No thread outside an interactive clean CLI.
     """
-    if _diagnostics or not sys.stdout.isatty():
+    try:
+        interactive = sys.stdout is not None and sys.stdout.isatty()
+    except (OSError, ValueError, AttributeError):
+        interactive = False
+    if _diagnostics or not interactive:
         yield
         return
     finished = threading.Event()
     started = time.monotonic()
-    print(f"Brain · {label}…", flush=True)
+    try:
+        print(f"Brain · {label}…", flush=True)
+    except (OSError, ValueError):
+        yield
+        return
 
     def pulse():
         while not finished.wait(_WAIT_INTERVAL):
             elapsed = int(time.monotonic() - started)
-            print(f"  … ожидаю ответ ({elapsed} с)", flush=True)
+            try:
+                print(f"  … ожидаю ответ ({elapsed} с)", flush=True)
+            except (OSError, ValueError):
+                return
 
     worker = threading.Thread(target=pulse, name="brain-wait-indicator", daemon=True)
     try:
