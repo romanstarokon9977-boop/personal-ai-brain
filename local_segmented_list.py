@@ -480,7 +480,7 @@ class ListSession:
             inspected["error"] = inspected["error"] or code
         return result["warnings"]
 
-    def run(self, execute, emit=print, *, review=None):
+    def run(self, execute, emit=print, *, review=None, on_verified=None):
         """Commit whole Planner blocks; repair only missing, unverified rows.
 
         At most three actual generation attempts per numbered item, with an
@@ -527,6 +527,8 @@ class ListSession:
                 self.last_error = None
                 self.chunk_size = min(10, self.chunk_size * 2)
                 emit(f"[LOCAL_SEGMENT] verified={len(self.lines)}/{self.count}")
+                if on_verified is not None:
+                    on_verified(tuple(checked["lines"]))
                 continue
 
             if self.halt_at_boundary():
