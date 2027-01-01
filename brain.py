@@ -5846,12 +5846,12 @@ def ask_local_model(service, messages, tools=None):
             print("  [LOCAL_GUIDANCE] applied=False")
     read_timeout = LOCAL_MODEL_RESPONSE_TIMEOUT
     if generation is not None:
+        if outline and generation["fits"]:
+            generation = {**generation, "max_tokens": min(384, generation["max_tokens"])}
         print(local_generation_policy.format_policy(generation))
         if not generation["fits"]:
             return False, {"error": "LOCAL_CONTEXT_BUDGET_EXCEEDED", "time": 0.0,
                            "http_attempts": 0, "local_generation": generation}
-        if outline:
-            generation = {**generation, "max_tokens": min(384, generation["max_tokens"])}
         payload["max_tokens"] = generation["max_tokens"]
         read_timeout = generation["read_timeout_s"]
 
