@@ -24,6 +24,18 @@ _ABSOLUTE = re.compile(
     r"always|never|guarantees?|scientifically proven)\b",
     re.IGNORECASE,
 )
+_GUARANTEE = re.compile(r"^(?:гарантиру|guarantee)", re.IGNORECASE)
+_NEGATED_GUARANTEE = re.compile(r"\b(?:не|not|no|never)\s+$", re.IGNORECASE)
+
+
+def _has_absolute(text):
+    # "Не гарантируют" is a limitation, not a claim of certainty. Suppress
+    # only the locally negated guarantee match, not other markers in the row.
+    return any(not (_GUARANTEE.match(match.group()) and
+                    _NEGATED_GUARANTEE.search(text[:match.start()]))
+               for match in _ABSOLUTE.finditer(text))
+
+
 _EPISTEMIC = re.compile(
     r"\b(?:по\s+мнению|согласно|в\s+рамках|с\s+точки\s+зрения|"
     r"в\s+(?:традиции|философии|учении)|гипотеза|предположительно|"
@@ -59,7 +71,7 @@ def scan(rows, *, topic):
             continue
         if mixed:
             warnings.append({"number": number, "related": 0, "code": "MIXED_SCRIPT_REVIEW"})
-        if _ABSOLUTE.search(text):
+        if _has_absolute(text):
             warnings.append({"number": number, "related": 0,
                              "code": "ATTRIBUTED_ABSOLUTE_REVIEW" if _EPISTEMIC.search(text)
                              else "ABSOLUTE_CLAIM_REVIEW"})

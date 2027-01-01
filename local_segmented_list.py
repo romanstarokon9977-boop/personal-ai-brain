@@ -145,6 +145,7 @@ class ListSession:
     review_blocks: dict = field(default_factory=dict)
     reviewed_rows: set = field(default_factory=set)
     review_attempts: int = 0
+    review_skipped: int = 0
     review_unresolved: int = 0
     language_checked: int = 0
     language_warnings: set = field(default_factory=set)
@@ -340,19 +341,27 @@ class ListSession:
         }
 
     def _review_candidate(self, inspected, previous, quality, section, block_start, review, emit):
-        """One selected candidate per inference; two review attempts per original block."""
-        if review is None or context_scope(self.topic) != "standalone":
+        """Risk-triggered review, at most two requests per original block."""
+        if review is None:
+            return
+        if context_scope(self.topic) != "standalone":
+            self.review_skipped += 1
+            emit("[LOCAL_SEMANTIC] skipped=referenced_context")
             return
         if self.review_blocks.get(block_start, 0) >= local_semantic_review.MAX_REVIEWS_PER_BLOCK:
+            self.review_skipped += 1
+            emit("[LOCAL_SEMANTIC] skipped=block_budget")
             return
         preferred = [n for n, item in self.feedback.items()
                      if item["error"] in {"SEGMENT_SEMANTIC_DUPLICATE", "SEGMENT_SEMANTIC_OFF_TOPIC",
-                                          "SEGMENT_LANGUAGE_ERROR", "SEGMENT_MIXED_SCRIPT"}]
+                                          "SEGMENT_LANGUAGE_ERROR"}]
         candidate = local_semantic_review.choose(
             inspected["accepted"], previous, quality["warnings"],
             topic=self.topic, section=section, preferred=preferred,
         )
         if candidate is None:
+            self.review_skipped += 1
+            emit("[LOCAL_SEMANTIC] skipped=no_significant_risk")
             return
         number, related = candidate["number"], candidate["related"]
         self.review_attempts += 1

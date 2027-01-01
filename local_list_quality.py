@@ -69,7 +69,8 @@ def _compare(left, right):
 
 def _topic_terms(topic, section):
     words = _words(topic + " " + section)
-    if "ии" in words or ("искусственный" in words and "интеллект" in words):
+    if "ии" in words or (any(w.startswith("искусствен") for w in words)
+                         and any(w.startswith("интеллект") for w in words)):
         words += ["ии", "искусственный", "интеллект"]
     return {_stem(w) for w in words
             if len(w) >= 2 and w not in _STOP and w not in _TOPIC_STOP and w not in _NEGATIVE}
