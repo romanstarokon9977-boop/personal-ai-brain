@@ -14,6 +14,7 @@ import local_list_quality as quality
 import local_semantic_review as semantic
 import local_language_quality as language
 import local_context_runtime as context
+import local_live_control as live_control
 
 QUESTION = ("Напиши 100 пронумерованных предложений о принципах работы искусственного интеллекта. "
             "Каждое предложение должно содержать не менее 12 слов. Не сокращай список.")
@@ -1085,6 +1086,170 @@ class AdaptiveReviewTests(unittest.TestCase):
         self.assertIn("Истинность без источников не устанавливай", prompt)
 
 
+class LiveListControlTests(unittest.TestCase):
+    def test_natural_commands_are_scoped_and_exact(self):
+        cases = {
+            "Приостанови выполнение": "pause",
+            "Продолжай выполнение": "resume",
+            "Сколько осталось?": "status",
+            "Покажи результат на данный момент": "partial",
+            "Останови выполнение": "stop",
+        }
+        for phrase, action in cases.items():
+            self.assertIsNone(lists.command_intent(phrase))
+            self.assertEqual(lists.command_intent(phrase, active=True), action)
+        self.assertIsNone(lists.command_intent("Останови выполнение и отправь результат", active=True))
+        self.assertEqual(lists.command_intent("Продолжи список"), "resume")
+
+    def test_pause_commits_current_block_then_resumes_without_regeneration(self):
+        s = session(25)
+        calls, logs = [], []
+        review = MagicMock(return_value=(True, {"answer": "OK"}))
+        def execute(prompt, **kwargs):
+            calls.append(kwargs["segment_spec"])
+            if len(calls) == 1:
+                live_control.handle_command(s, "pause", logs.append, running=True)
+            return good(prompt)
+        self.assertFalse(s.run(execute, emit=logs.append, review=review))
+        self.assertEqual(s.last_error, "LOCAL_LIST_PAUSED")
+        self.assertEqual(s.lines, sample(1, 10).splitlines())
+        self.assertEqual(calls, [(1, 10, 12)])
+        self.assertEqual(s.review_skipped, 1)
+        review.assert_not_called()
+        self.assertIn("осталось проверить 15", s.status())
+        self.assertTrue(s.resume_control())
+        self.assertTrue(s.run(execute, emit=logs.append))
+        self.assertEqual(calls, [(1, 10, 12), (11, 20, 12), (21, 25, 12)])
+        self.assertEqual(s.lines, sample(1, 25).splitlines())
+        self.assertTrue(all(n == 1 for n in s.item_attempts.values()))
+
+    def test_stop_keeps_only_accepted_rows_and_cannot_resume(self):
+        s = session(3)
+        calls = []
+        bad = "2. Мало слов."
+        def execute(prompt, **kwargs):
+            calls.append(kwargs["segment_spec"])
+            s.request_control("stop")
+            return True, {"answer": "\n".join((sample(1, 1), bad, sample(3, 3)))}
+        self.assertFalse(s.run(execute, emit=lambda _: None))
+        self.assertEqual(s.last_error, "LOCAL_LIST_STOPPED")
+        self.assertEqual(set(s.staged), {1, 3})
+        self.assertIn(sample(1, 1), s.partial_report())
+        self.assertIn(sample(3, 3), s.partial_report())
+        self.assertNotIn(bad, s.partial_report())
+        self.assertIn("осталось проверить 1", s.status())
+        self.assertFalse(s.resume_control())
+        self.assertFalse(s.run(execute, emit=lambda _: None))
+        self.assertEqual(len(calls), 1)
+
+    def test_pause_after_outline_preserves_validated_plan(self):
+        s = session(25)
+        calls = []
+        def dispatch(prompt, **kwargs):
+            calls.append(kwargs["segment_spec"])
+            if kwargs.get("outline"):
+                s.request_control("pause")
+                return True, {"answer": outline_sample(3)}
+            return good(prompt)
+        self.assertTrue(s.prepare_outline(dispatch, emit=lambda _: None))
+        saved = s.outline
+        self.assertFalse(s.run(dispatch, emit=lambda _: None))
+        self.assertEqual(s.last_error, "LOCAL_LIST_PAUSED")
+        self.assertEqual(calls, [(1, 3, 2)])
+        self.assertTrue(s.resume_control())
+        self.assertTrue(s.prepare_outline(dispatch, emit=lambda _: None))
+        self.assertTrue(s.run(dispatch, emit=lambda _: None))
+        self.assertEqual(s.outline, saved)
+        self.assertEqual(s.outline_attempts, 1)
+        self.assertEqual(calls, [(1, 3, 2), (1, 10, 12), (11, 20, 12), (21, 25, 12)])
+
+    def test_pause_before_preflight_variant_spends_no_attempt(self):
+        s = session(21)
+        def preflight(prompt, **kwargs):
+            s.request_control("pause")
+            return False, {"error": "LOCAL_CONTEXT_BUDGET_EXCEEDED", "http_attempts": 0,
+                           "local_context": {"source": "server_template"}}
+        execute = MagicMock(side_effect=preflight)
+        self.assertFalse(s.run(execute, emit=lambda _: None))
+        self.assertEqual(s.last_error, "LOCAL_LIST_PAUSED")
+        execute.assert_called_once()
+        self.assertEqual(s.item_attempts, {})
+        self.assertEqual(s.attempts, {})
+        self.assertTrue(s.resume_control())
+        self.assertTrue(s.run(good, emit=lambda _: None))
+
+    def test_live_resume_clears_pending_pause_but_not_stop(self):
+        s = session(5)
+        logs = []
+        live_control.handle_command(s, "pause", logs.append, running=True)
+        live_control.handle_command(s, "resume", logs.append, running=True)
+        self.assertIsNone(s.control_request)
+        live_control.handle_command(s, "stop", logs.append, running=True)
+        live_control.handle_command(s, "resume", logs.append, running=True)
+        self.assertEqual(s.control_request, "stop")
+        self.assertTrue(s.halt_at_boundary())
+        self.assertFalse(s.can_resume)
+
+    def test_nonterminal_fallback_is_synchronous_and_does_not_read_stdin(self):
+        from io import StringIO
+        import threading
+        stream = StringIO("Останови выполнение\n")
+        s = session(5)
+        live = live_control.LiveInput(s, stream=stream)
+        self.assertFalse(live.enabled)
+        self.assertIs(live.call(threading.current_thread), threading.current_thread())
+        self.assertEqual(stream.tell(), 0)
+        self.assertIsNone(s.control_request)
+
+    def test_real_pty_commands_during_request_preserve_context_and_join_worker(self):
+        import signal
+        import threading
+        from contextvars import ContextVar
+        try:
+            import pty
+            master, slave = pty.openpty()
+        except (ImportError, OSError) as exc:
+            self.skipTest(f"PTY unavailable: {type(exc).__name__}")
+        s = session(5)
+        logs, workers = [], []
+        release = threading.Event()
+        marker = ContextVar("test_live_marker", default="missing")
+        token = marker.set("caller_context")
+        previous = signal.getsignal(signal.SIGINT)
+        main = threading.current_thread()
+        try:
+            with os.fdopen(slave, "r", encoding="utf-8") as stream:
+                def emit(line):
+                    self.assertIs(threading.current_thread(), main)
+                    logs.append(line)
+                    if "Пауза запрошена" in line:
+                        release.set()
+                live = live_control.LiveInput(s, stream=stream, emit=emit)
+                if not live.enabled:
+                    self.skipTest("Canonical PTY unavailable")
+                def dispatch():
+                    workers.append(threading.current_thread())
+                    self.assertEqual(marker.get(), "caller_context")
+                    os.write(master, ("Сколько осталось?\nПокажи результат на данный момент\n"
+                                      "SYNTHETIC_UNRELATED_COMMAND\nПриостанови выполнение\n").encode("utf-8"))
+                    self.assertTrue(release.wait(5), "PTY command not received")
+                    return True, {"answer": sample(1, 5)}
+                self.assertEqual(live.call(dispatch), (True, {"answer": sample(1, 5)}))
+                self.assertEqual(s.control_request, "pause")
+                self.assertEqual(len(workers), 1)
+                self.assertIsNot(workers[0], main)
+                self.assertFalse(workers[0].is_alive())
+                self.assertTrue(any("осталось проверить 5" in line for line in logs))
+                self.assertTrue(any("Проверенных пунктов пока нет" in line for line in logs))
+                self.assertTrue(any("другой ввод не выполнен" in line for line in logs))
+                self.assertTrue(all("SYNTHETIC_UNRELATED_COMMAND" not in line for line in logs))
+                self.assertEqual(signal.getsignal(signal.SIGINT), previous)
+        finally:
+            marker.reset(token)
+            os.close(master)
+
+
+
 class DispatchTests(unittest.TestCase):
     def test_segment_measured_loopback_and_single_post(self):
         service = {**brain.LOCAL_MODEL_SERVICES["qwen3"], "_local_context_budget": {
@@ -1174,7 +1339,8 @@ class GrammarTests(unittest.TestCase):
                          "Напиши 5 предложений об ИИ. Отправь их.", "Расскажи об ИИ"):
             self.assertIsNone(lists.parse_request(question))
         self.assertEqual(lists.command_intent("Продолжай список"), "resume")
-        self.assertEqual(lists.command_intent("Останови список"), "cancel")
+        self.assertEqual(lists.command_intent("Останови список"), "stop")
+        self.assertEqual(lists.command_intent("Отмени список"), "cancel")
 
     def test_grammar_is_bounded_numeric_and_requires_each_word(self):
         g = grammar.build((91, 100, 12))
