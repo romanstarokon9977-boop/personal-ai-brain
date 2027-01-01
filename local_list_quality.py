@@ -10,7 +10,7 @@ from difflib import SequenceMatcher
 
 _WORD = re.compile(r"[^\W_]+", re.UNICODE)
 _NUMBERED = re.compile(r"^[1-9][0-9]*\.\s+")
-_NEGATIVE = frozenset("не нет без нельзя never not no without".split())
+_NEGATIVE = frozenset("не нет без нельзя никогда всегда только лишь except never not no without always only".split())
 _STOP = frozenset((
     "и в во на за по из к ко от до при для с со о об обо у а но или либо что чтобы "
     "как это этот эта эти оно он она они его их её ее ихний который которая которые "
@@ -43,6 +43,9 @@ def _profile(text):
 def _compare(left, right):
     a, an, ap = left
     b, bn, bp = right
+    # A repeated generic AI subject versus a pronoun is not new information.
+    a = tuple(w for w in a if w != "ии")
+    b = tuple(w for w in b if w != "ии")
     if (len(a) > _MAX_COMPARE_WORDS or len(b) > _MAX_COMPARE_WORDS
             or min(len(a), len(b)) < 7 or an != bn):
         return None
@@ -57,6 +60,10 @@ def _compare(left, right):
         return "POLARITY_REVIEW"
     # Reworded repetitions are a conservative quality failure, not a
     # claim that the two propositions are logically equivalent.
+    # Different residual content on both sides may be an important contrast
+    # (e.g. increasing versus decreasing). Do not automatically reject it.
+    if sa - sb and sb - sa:
+        return "SIMILARITY_REVIEW"
     return "NEAR_DUPLICATE"
 
 
@@ -85,17 +92,18 @@ def screen(accepted, previous, *, topic, section=""):
         current = _profile(row["line"])
         if anchors.intersection(current[0]):
             hits += 1
-        polarity = None
+        advisory = None
         for old_number, old in known:
             kind = _compare(current, old)
             if kind == "NEAR_DUPLICATE":
                 rejected[number] = old_number
                 break
-            if kind == "POLARITY_REVIEW" and polarity is None:
-                polarity = old_number
+            if kind in {"POLARITY_REVIEW", "SIMILARITY_REVIEW"} and (
+                    advisory is None or kind == "POLARITY_REVIEW"):
+                advisory = (old_number, kind)
         if number not in rejected:
-            if polarity is not None:
-                warnings.append({"number": number, "related": polarity, "code": "POLARITY_REVIEW"})
+            if advisory is not None:
+                warnings.append({"number": number, "related": advisory[0], "code": advisory[1]})
             known.append((number, current))
     if accepted and anchors and not hits and len(accepted) >= 3:
         warnings.append({"number": min(accepted), "related": max(accepted), "code": "TOPIC_ANCHOR_MISSING"})
