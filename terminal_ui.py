@@ -1,16 +1,16 @@
-"""Presentation only: opt-in technical diagnostics and honest waiting notices.
+"""Presentation only: opt-in diagnostics and a compact waiting indicator.
 
-No change to model requests, verification, authorizations or persistent state.
-Imported/library callers keep the historical diagnostic output. The CLI opts
-into the clean interface explicitly. No stdout replacement or global filtering.
+No changes to model requests, verification, authorization or persistent data.
+Imported callers keep historical diagnostics. No stdout replacement.
 """
 from contextlib import contextmanager
+import os
 import sys
 import threading
-import time
 
 _diagnostics = True
-_WAIT_INTERVAL = 30.0
+_WAIT_INTERVAL = 0.2
+_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
 
 
 def configure(*, diagnostics=False):
@@ -28,45 +28,76 @@ def diagnostic(*args, **kwargs):
 
 
 @contextmanager
-def waiting(label="Готовлю ответ"):
-    """At most one brief notice every 30 seconds while a request is pending.
+def waiting(label="Готовлю ответ", *, live_input=False):
+    """Animate one transient terminal line, not an estimate of generation progress.
 
-    A notice indicates waiting, not actual token generation or progress.
-    Plain lines never overwrite an interactive control command with ANSI
-    cursor movement. No thread outside an interactive clean CLI.
+    Live-input requests must not redraw the user's echoed commands. Tool paths
+    may also print notices while waiting; use a single plain status there.
+    Non-TTY/debug output stays unchanged. A joined worker only updates display.
     """
+    out = sys.stdout
     try:
-        interactive = sys.stdout is not None and sys.stdout.isatty()
+        interactive = out is not None and out.isatty()
     except (OSError, ValueError, AttributeError):
         interactive = False
     if _diagnostics or not interactive:
         yield
         return
-    finished = threading.Event()
-    started = time.monotonic()
+
+    if live_input or os.environ.get("TERM", "").lower() in {"", "dumb"}:
+        try:
+            print(f"Brain · {label}…", flush=True)
+        except (OSError, ValueError):
+            pass
+        yield
+        return
+
+    # Use a single glyph and a short label. Avoid wrapping on narrow phones.
+    # The label is internal presentation metadata, never user/model content.
     try:
-        print(f"Brain · {label}…", flush=True)
-    except (OSError, ValueError):
+        width = os.get_terminal_size(out.fileno()).columns
+    except (OSError, ValueError, AttributeError):
+        width = 40
+    suffix = f" {label}…"
+    if len(suffix) + 1 >= width:
+        suffix = ""
+    finished = threading.Event()
+
+    def draw(frame):
+        out.write("\r" + frame + suffix)
+        out.flush()
+
+    try:
+        draw(_FRAMES[0])
+    except (OSError, ValueError, UnicodeError):
         yield
         return
 
     def pulse():
+        index = 1
         while not finished.wait(_WAIT_INTERVAL):
-            elapsed = int(time.monotonic() - started)
             try:
-                print(f"  … ожидаю ответ ({elapsed} с)", flush=True)
-            except (OSError, ValueError):
+                draw(_FRAMES[index % len(_FRAMES)])
+            except (OSError, ValueError, UnicodeError):
                 return
+            index += 1
 
     worker = threading.Thread(target=pulse, name="brain-wait-indicator", daemon=True)
+    started = False
     try:
-        worker.start()
-    except RuntimeError:
-        # Display support cannot prevent the actual request.
-        yield
-        return
-    try:
+        try:
+            worker.start()
+            started = True
+        except RuntimeError:
+            pass
         yield
     finally:
         finished.set()
-        worker.join()
+        if started:
+            worker.join()
+        try:
+            # Erase only the indicator line after the worker has exited.
+            out.write("\r\x1b[2K")
+            out.flush()
+        except (OSError, ValueError):
+            pass
