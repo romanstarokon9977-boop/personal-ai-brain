@@ -26,7 +26,7 @@ def choose(accepted, previous, warnings, *, topic, section="", preferred=()):
     """Select at most one safe candidate and one earlier comparison.
 
     Prioritize repair validation, polarity/similarity warnings, lack of
-    topic anchors, then approximate lexical overlap. A sample is chosen even
+    topic anchors or a strong approximate lexical overlap. A sample is chosen even
     when no warning fires. No full history is copied into the review prompt.
     """
     anchors = quality._topic_terms(topic, section)
@@ -53,7 +53,7 @@ def choose(accepted, previous, warnings, *, topic, section="", preferred=()):
         if advisory and advisory["related"] in peers:
             related = advisory["related"]
         missing = bool(anchors and not anchors.intersection(quality._profile(line)[0]))
-        rank = (number in preferred, bool(advisory), missing, overlap, -number)
+        rank = (number in preferred, bool(advisory), overlap >= 0.45, missing, overlap, -number)
         choices.append((rank, number, line, related, peers.get(related)))
         known[number] = line
     if not choices:
