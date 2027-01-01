@@ -1250,6 +1250,59 @@ class LiveListControlTests(unittest.TestCase):
 
 
 
+class VerifiedDisplayTests(unittest.TestCase):
+    def test_verified_blocks_are_emitted_before_next_dispatch(self):
+        s = session(23)
+        displayed, dispatched = [], []
+        def execute(prompt, **kwargs):
+            start, end, _ = kwargs["segment_spec"]
+            self.assertEqual(len(displayed), start - 1)
+            dispatched.append((start, end))
+            return good(prompt)
+        self.assertTrue(s.run(execute, emit=lambda _: None,
+                              on_verified=lambda rows: displayed.extend(rows)))
+        self.assertEqual(dispatched, [(1, 10), (11, 20), (21, 23)])
+        self.assertEqual(displayed, sample(1, 23).splitlines())
+
+    def test_clean_brain_displays_only_accepted_blocks_once(self):
+        import io
+        from contextlib import redirect_stdout
+        import terminal_ui
+        s = session(15)
+        out = io.StringIO()
+        def dispatch(route, msgs, **kwargs):
+            if kwargs.get("outline"):
+                return True, {"answer": outline_sample(2)}
+            if kwargs.get("review"):
+                return True, {"answer": "OK"}
+            if kwargs["segment_spec"][0] == 11:
+                self.assertIn(sample(1, 10), out.getvalue())
+            return good(msgs[-1]["content"])
+        with patch.dict(brain.state, LOCK), \
+                patch.object(brain, "ACTIVE_MODE", "conversation"), \
+                patch.object(brain, "controller_execute", side_effect=dispatch), \
+                patch.object(terminal_ui, "_diagnostics", False), \
+                redirect_stdout(out):
+            self.assertTrue(brain.run_local_numbered_list(s, "chat-a"))
+        rendered = out.getvalue()
+        self.assertNotIn("[LOCAL_", rendered)
+        self.assertIn("✓ Готово · 15/15", rendered)
+        self.assertIn("не достоверность фактов", rendered)
+        for line in sample(1, 15).splitlines():
+            self.assertEqual(rendered.count(line), 1)
+
+    def test_rejected_rows_never_enter_verified_display(self):
+        s = session(3)
+        blocks = []
+        def execute(prompt, **kwargs):
+            return True, {"answer": "\n".join((sample(1, 1), "2. Мало слов.", sample(3, 3)))}
+        self.assertFalse(s.run(execute, emit=lambda _: None, on_verified=blocks.append))
+        self.assertEqual(blocks, [])
+        self.assertEqual(set(s.staged), {1, 3})
+        self.assertNotIn("Мало слов", s.partial_report())
+
+
+
 class DispatchTests(unittest.TestCase):
     def test_segment_measured_loopback_and_single_post(self):
         service = {**brain.LOCAL_MODEL_SERVICES["qwen3"], "_local_context_budget": {
