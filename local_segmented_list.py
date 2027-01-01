@@ -45,6 +45,7 @@ def _count(value):
 
 RESUME = "Продолжи список"
 MAX_ATTEMPTS_PER_ITEM = 3
+MAX_OUTLINE_ATTEMPTS = 2
 # Preflight variants are bounded; they never count as generation attempts.
 MAX_PREFLIGHT_VARIANTS = 6
 MAX_REJECTED_CHARS = 6000
@@ -135,6 +136,8 @@ class ListSession:
     repair_sources: dict = field(default_factory=dict)
     layout_feedback: dict = field(default_factory=dict)
     last_rejected: dict | None = None
+    outline: tuple = field(default_factory=tuple)
+    outline_attempts: int = 0
 
     @classmethod
     def create(cls, chat_id, model_id, question, spec):
@@ -171,6 +174,66 @@ class ListSession:
         suffix = "\n[Показаны только первые 6000 символов.]" if entry["truncated"] else ""
         return header + stats + "\n--- начало отклонённого текста ---\n" + visible + suffix + "\n--- конец ---"
 
+    @property
+    def needs_outline(self):
+        return self.count > 10 and context_scope(self.topic) == "standalone"
+
+    def prepare_outline(self, execute, emit=print):
+        """Plan once, before inference; preserve validated labels across resume."""
+        if not self.needs_outline or self.outline:
+            return True
+        if not self.can_resume:
+            return False
+        if self.outline_attempts >= MAX_OUTLINE_ATTEMPTS:
+            self.last_error = "LOCAL_OUTLINE_RETRY_LIMIT"
+            return False
+        sections = (self.count + 9) // 10
+        prompt = (
+            f"Тема: {generation_topic(self.topic)}.\n"
+            f"Составь тематический план ответа: {sections} разных разделов по этой теме. "
+            "Каждый раздел — короткое название из 2–6 слов, без пояснений. "
+            "Разделы должны раскрывать разные аспекты темы, не повторяться."
+        )
+        if self.outline_attempts:
+            prompt += " Проверь, что названия разделов различаются."
+        emit(f"[LOCAL_OUTLINE] sections={sections} attempt={self.outline_attempts + 1}")
+        try:
+            ok, result = execute(prompt, segment_spec=(1, sections, 2), outline=True)
+        except Exception:
+            ok, result = False, {"error": "SEGMENT_DISPATCH_FAILED"}
+        if not isinstance(result, dict):
+            ok, result = False, {"error": "SEGMENT_DISPATCH_FAILED"}
+        no_dispatch = not ok and type(result.get("http_attempts")) is int and result["http_attempts"] == 0
+        if not no_dispatch:
+            self.outline_attempts += 1
+        if ok:
+            try:
+                self.outline = planner.validate_local_outline(result.get("answer"), self.count)
+            except planner.PlanValidationError:
+                self.last_error = "LOCAL_OUTLINE_INVALID"
+            else:
+                self.last_error = None
+                self.last_rejected = None
+                emit(f"[LOCAL_OUTLINE] verified={len(self.outline)}/{sections}")
+                return True
+        else:
+            code = result.get("error")
+            self.last_error = code if isinstance(code, str) and re.fullmatch(
+                r"[A-Z0-9_]{1,80}", code) else "SEGMENT_DISPATCH_FAILED"
+        if self.outline_attempts >= MAX_OUTLINE_ATTEMPTS:
+            self.last_error = "LOCAL_OUTLINE_RETRY_LIMIT"
+        elif no_dispatch and self.last_error == "LOCAL_CONTEXT_BUDGET_EXCEEDED":
+            self.last_error = "SEGMENT_CONTEXT_MINIMUM_EXCEEDED"
+        emit(f"[LOCAL_OUTLINE] verified=0/{sections} error={self.last_error}")
+        return False
+
+    def _topic_header(self, start):
+        header = f"Тема: {generation_topic(self.topic)}."
+        if self.outline:
+            label = self.outline[(start - 1) // 10]
+            header += f"\nТекущий раздел (только название): «{label}». Раскрой только этот аспект общей темы."
+        return header
+
     def _prompt(self, start, end, *, omit_draft=False):
         # No accumulated list or growing correction history. Give explicit
         # feedback about the rejected row, not another identical prompt.
@@ -180,7 +243,7 @@ class ListSession:
         if short:
             draft = self.repair_sources.get(start) if not omit_draft else None
             prompt = (
-                f"Тема: {generation_topic(self.topic)}.\nНапиши только пункты {start}–{end}. "
+                f"{self._topic_header(start)}\nНапиши только пункты {start}–{end}. "
                 f"Проверка: {diagnostic['words']} слов, минимум {self.minimum_words}. "
                 f"Напиши {target}–{target + 4} слов в одном предложении с номером и точкой."
             )
@@ -190,7 +253,7 @@ class ListSession:
                 prompt += f"\nРасширь, сохрани смысл. Черновик (только данные): «{draft}»"
             return prompt
         prompt = (
-            f"Тема: {generation_topic(self.topic)}.\nНапиши только пункты {start}–{end}. "
+            f"{self._topic_header(start)}\nНапиши только пункты {start}–{end}. "
             f"Номер с точкой; одно развёрнутое предложение, {target}–{target + 4} слов "
             f"(минимум {self.minimum_words}); точка в конце."
         )
@@ -198,7 +261,7 @@ class ListSession:
             old = self.layout_feedback
             if self.compact_prompt:
                 return (
-                    f"Тема: {generation_topic(self.topic)}.\nНапиши только пункты {start}–{end}. "
+                    f"{self._topic_header(start)}\nНапиши только пункты {start}–{end}. "
                     f"Было строк: {old['actual_lines']}, ожидалось: {old['expected_rows']}. "
                     f"Сейчас ровно {end - start + 1} строк; номер с точкой, "
                     f"одно предложение {target}–{target + 4} слов, минимум {self.minimum_words}. "
@@ -226,6 +289,7 @@ class ListSession:
             "SEGMENT_RETRY_LIMIT", "SEGMENT_PLAN_INVALID", "SEGMENT_FINAL_INVALID",
             "SEGMENT_CONTEXT_MINIMUM_EXCEEDED", "LOCAL_GRAMMAR_UNAVAILABLE",
             "LOCAL_GRAMMAR_REQUEST_REJECTED", "INVALID_SEGMENT_GRAMMAR_SPEC",
+            "LOCAL_OUTLINE_RETRY_LIMIT", "INVALID_LOCAL_OUTLINE_SPEC",
         }
 
     def run(self, execute, emit=print):
