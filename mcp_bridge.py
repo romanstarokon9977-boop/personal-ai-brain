@@ -14,6 +14,7 @@ import threading
 import time
 
 import privacy_policy
+import terminal_ui
 
 # Путь к MCP-серверу filesystem
 _MCP_SERVER_BIN = os.path.expanduser(
@@ -90,7 +91,7 @@ class MCPBridge:
         self._write(notif)
 
         self._tools_cache = None
-        print(f"  🚀 MCP filesystem server запущен (PID {self._proc.pid})")
+        terminal_ui.diagnostic(f"  🚀 MCP filesystem server запущен (PID {self._proc.pid})")
         return True
 
     def stop(self):
@@ -102,7 +103,7 @@ class MCPBridge:
             except subprocess.TimeoutExpired:
                 self._proc.kill()
                 self._proc.wait(timeout=2)
-            print("  🛑 MCP server остановлен")
+            terminal_ui.diagnostic("  🛑 MCP server остановлен")
         self._proc = None
         self._tools_cache = None
         self._buf = b""
