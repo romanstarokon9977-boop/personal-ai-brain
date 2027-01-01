@@ -834,7 +834,7 @@ class SemanticReviewTests(unittest.TestCase):
         prompts = []
         def review(prompt, **kwargs):
             prompts.append(prompt)
-            return True, {"answer": "DUPLICATE"}
+            return True, {"answer": "DUPLICATE" if len(prompts) == 1 else "OK"}
         self.assertFalse(s.run(execute, emit=lambda _: None, review=review))
         self.assertEqual(s.last_error, "SEGMENT_SEMANTIC_DUPLICATE")
         self.assertIn(1, s.staged)
