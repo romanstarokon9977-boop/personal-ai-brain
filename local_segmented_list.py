@@ -246,6 +246,8 @@ class ListSession:
         if self.outline:
             label = self.outline[(start - 1) // 10]
             header += f"\nТекущий раздел (только название): «{label}». Раскрой только этот аспект общей темы."
+        if not self.compact_prompt:
+            header += "\nПиши грамотно; отделяй установленные факты от гипотез и философских взглядов."
         return header
 
     def _prompt(self, start, end, *, omit_draft=False):
