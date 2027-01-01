@@ -21,6 +21,7 @@ import time
 import requests
 import moral_core
 import runtime_storage
+import terminal_ui
 
 SEED_PORT = 18085
 SEED_URL = f"http://127.0.0.1:{SEED_PORT}"
@@ -256,16 +257,16 @@ def prepare_public_cache(cmd):
         target = root / identity
         existing = target.exists() or target.is_symlink()
         if not existing:
-            print("  [LOCAL_KV] Building public-only seed (one-time computation)...", flush=True)
+            terminal_ui.diagnostic("  [LOCAL_KV] Building public-only seed (one-time computation)...", flush=True)
         result = _verify(target, identity) if existing else _create(root, target, identity, cmd)
         if result is None:
             raise ValueError("CACHE_VALIDATION_FAILED")
-        print(f"  [LOCAL_KV] {'HIT' if existing else 'BUILT'} tokens={result['tokens']} "
+        terminal_ui.diagnostic(f"  [LOCAL_KV] {'HIT' if existing else 'BUILT'} tokens={result['tokens']} "
               f"bytes={result['bytes']} prepare_s={time.monotonic()-started:.2f}", flush=True)
         return result
     except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError,
             requests.RequestException, subprocess.SubprocessError) as error:
-        print(f"  [LOCAL_KV] SKIP ({type(error).__name__}); normal cold start.", flush=True)
+        terminal_ui.diagnostic(f"  [LOCAL_KV] SKIP ({type(error).__name__}); normal cold start.", flush=True)
         return None
 
 
@@ -282,8 +283,8 @@ def restore_public_cache(service, cache):
                 or result.get("n_restored") != cache["tokens"]
                 or result.get("n_read") != cache["bytes"]):
             raise ValueError("RESTORE_NOT_VERIFIED")
-        print(f"  [LOCAL_KV] RESTORED tokens={result['n_restored']}", flush=True)
+        terminal_ui.diagnostic(f"  [LOCAL_KV] RESTORED tokens={result['n_restored']}", flush=True)
         return True
     except (requests.RequestException, OSError, ValueError, AttributeError, KeyError):
-        print("  [LOCAL_KV] RESTORE_FAILED; normal inference remains available.", flush=True)
+        terminal_ui.diagnostic("  [LOCAL_KV] RESTORE_FAILED; normal inference remains available.", flush=True)
         return False
