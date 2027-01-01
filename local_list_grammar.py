@@ -48,6 +48,19 @@ def build_outline(spec):
     ))
 
 
+REVIEW_LABELS = frozenset({"OK", "DUPLICATE", "OFF_TOPIC", "CONTRADICTION", "UNCERTAIN"})
+
+
+def valid_review_spec(spec):
+    return valid_spec(spec) and spec == (1, 1, 1)
+
+
+def build_review(spec):
+    if not valid_review_spec(spec):
+        raise ValueError("INVALID_LOCAL_REVIEW_SPEC")
+    return 'root ::= "OK" | "DUPLICATE" | "OFF_TOPIC" | "CONTRADICTION" | "UNCERTAIN"'
+
+
 def probe(service):
     """One synthetic, bounded loopback-only request; no private messages.
 
