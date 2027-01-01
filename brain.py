@@ -3802,6 +3802,12 @@ def run_local_numbered_list(session, chat_id, chat_domain="general"):
     session.halt_at_boundary()
     print(session.partial_report())
     if not ok:
+        if session.last_error == "LOCAL_LIST_PAUSED":
+            print("Список приостановлен. Проверенные пункты сохранены в RAM. Продолжи выполнение.")
+            return False
+        if session.last_error == "LOCAL_LIST_STOPPED":
+            print("Список остановлен. Проверенные пункты доступны до смены задачи или выхода из Brain.")
+            return False
         print("⚠ Список не завершён: " + str(session.last_error))
         if session.last_error == "LOCAL_GRAMMAR_UNAVAILABLE":
             print("Локальный сервер не подтвердил поддержку формата. Запрос с личным контекстом не отправлен.")
