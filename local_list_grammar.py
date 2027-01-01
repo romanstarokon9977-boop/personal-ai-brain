@@ -30,6 +30,24 @@ def build(spec):
     ))
 
 
+
+def valid_outline_spec(spec):
+    return valid_spec(spec) and spec[0] == 1 and 2 <= spec[1] <= 10 and spec[2] == 2
+
+
+def build_outline(spec):
+    """Numbered short topic labels, bounded to 2–6 lexical words."""
+    if not valid_outline_spec(spec):
+        raise ValueError("INVALID_LOCAL_OUTLINE_SPEC")
+    rows = ' "\\n" '.join(f'"{n}. " label' for n in range(1, spec[1] + 1))
+    return "\n".join((
+        f'root ::= {rows} "\\n"?',
+        'label ::= word " " word (" " word)? (" " word)? (" " word)? (" " word)? "."',
+        "word ::= atom ([-’'] atom)*",
+        "atom ::= [A-Za-zА-Яа-яЁёІіЇїЄєҐґ0-9]+",
+    ))
+
+
 def probe(service):
     """One synthetic, bounded loopback-only request; no private messages.
 
