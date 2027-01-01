@@ -3807,7 +3807,8 @@ def run_local_numbered_list(session, chat_id, chat_domain="general"):
         for number, code in sorted(session.language_warnings):
             print(f"  Пункт {number}: {code} (требует проверки, не доказанная ошибка).")
         print(f"Выборочная семантическая проверка: {session.reviewed_count}/{session.count}; "
-              f"запросов: {session.review_attempts}; неопределённых результатов: {session.review_unresolved}.")
+              f"запросов: {session.review_attempts}; пропусков этапа: {session.review_skipped}; "
+              f"неопределённых результатов: {session.review_unresolved}.")
         print("Структура проверена; грамотность, смысловая уникальность, отсутствие противоречий и фактическая точность не гарантированы. В историю и память не записано.")
     return ok
 
