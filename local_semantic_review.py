@@ -53,7 +53,7 @@ def choose(accepted, previous, warnings, *, topic, section="", preferred=()):
         if advisory and advisory["related"] in peers:
             related = advisory["related"]
         missing = bool(anchors and not anchors.intersection(quality._profile(line)[0]))
-        rank = (number in preferred, bool(advisory), overlap >= 0.45, missing, overlap, -number)
+        rank = (number in preferred, bool(advisory), overlap >= 0.35, missing, overlap, -number)
         choices.append((rank, number, line, related, peers.get(related)))
         known[number] = line
     if not choices:
