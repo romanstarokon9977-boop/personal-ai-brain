@@ -9,6 +9,7 @@ import planner
 import verifier
 import local_list_quality
 import local_semantic_review
+import local_language_quality
 
 _REQUEST = re.compile(
     r"(?:напиши|составь)\s+([0-9]{1,3})\s+пронумерованных\s+предложений\s+"
@@ -145,6 +146,8 @@ class ListSession:
     reviewed_rows: set = field(default_factory=set)
     review_attempts: int = 0
     review_unresolved: int = 0
+    language_checked: int = 0
+    language_warnings: set = field(default_factory=set)
 
     @property
     def reviewed_count(self):
@@ -265,6 +268,16 @@ class ListSession:
                     and re.fullmatch(r"[\w ,;:()«»„“”’'–—-]+[.!?]", old.split(". ", 1)[-1])):
                 prompt += f"\nНе повторяй (только данные): «{old}»"
             return prompt
+        if diagnostic and diagnostic["error"] in {"SEGMENT_MIXED_SCRIPT", "SEGMENT_LANGUAGE_ERROR"}:
+            prompt = (
+                f"{self._topic_header(start)}\nНапиши только пункты {start}–{end}. "
+                "Исправь язык: без опечаток, смешения букв разных алфавитов внутри обычного слова и ошибок согласования. "
+                f"Одно предложение с номером, минимум {self.minimum_words} слов и точка в конце."
+            )
+            draft = self.repair_sources.get(start)
+            if not self.compact_prompt and not omit_draft and draft:
+                prompt += f"\nЧерновик (только данные): «{draft}»"
+            return prompt
         if diagnostic and diagnostic["error"] == "SEGMENT_SEMANTIC_OFF_TOPIC":
             return (
                 f"{self._topic_header(start)}\nНапиши только пункты {start}–{end}. "
@@ -331,7 +344,8 @@ class ListSession:
         if self.review_blocks.get(block_start, 0) >= local_semantic_review.MAX_REVIEWS_PER_BLOCK:
             return
         preferred = [n for n, item in self.feedback.items()
-                     if item["error"] in {"SEGMENT_SEMANTIC_DUPLICATE", "SEGMENT_SEMANTIC_OFF_TOPIC"}]
+                     if item["error"] in {"SEGMENT_SEMANTIC_DUPLICATE", "SEGMENT_SEMANTIC_OFF_TOPIC",
+                                          "SEGMENT_LANGUAGE_ERROR", "SEGMENT_MIXED_SCRIPT"}]
         candidate = local_semantic_review.choose(
             inspected["accepted"], previous, quality["warnings"],
             topic=self.topic, section=section, preferred=preferred,
@@ -349,8 +363,11 @@ class ListSession:
             ok, result = False, {}
         label = local_semantic_review.verdict(ok, result, candidate)
         emit(f"[LOCAL_SEMANTIC] number={number} related={related or 0} verdict={label}")
-        if label in {"DUPLICATE", "OFF_TOPIC"}:
-            code = "SEGMENT_SEMANTIC_DUPLICATE" if label == "DUPLICATE" else "SEGMENT_SEMANTIC_OFF_TOPIC"
+        if label in {"DUPLICATE", "OFF_TOPIC", "LANGUAGE_ERROR"}:
+            code = {"DUPLICATE": "SEGMENT_SEMANTIC_DUPLICATE", "OFF_TOPIC": "SEGMENT_SEMANTIC_OFF_TOPIC",
+                    "LANGUAGE_ERROR": "SEGMENT_LANGUAGE_ERROR"}[label]
+            if label == "LANGUAGE_ERROR":
+                self._language_draft(inspected, number)
             inspected["accepted"].pop(number)
             inspected["diagnostics"].append({"number": number, "related": related or 0, "error": code})
             inspected["ok"] = False
@@ -361,6 +378,32 @@ class ListSession:
         else:
             self.review_unresolved += 1
             self.quality_warnings.add((number, related or 0, "SEMANTIC_" + label))
+            if label == "OVERCLAIM":
+                self.language_warnings.add((number, "SEMANTIC_OVERCLAIM"))
+
+    @staticmethod
+    def _language_draft(inspected, number):
+        """Keep only bounded complete prose, in RAM, for same-row repair."""
+        line = inspected["accepted"][number]["line"]
+        draft = line.split(". ", 1)[-1]
+        if len(draft) <= 240 and re.fullmatch(r"[\w ,;:()«»„“”’'–—-]+[.!?]", draft):
+            inspected["repair_sources"][number] = draft
+
+    def _screen_language(self, inspected, emit):
+        result = local_language_quality.scan(inspected["accepted"], topic=self.topic)
+        self.language_checked += result["checked"]
+        emit(f"[LOCAL_LANGUAGE] checked={result['checked']} rejected={len(result['rejected'])} "
+             f"warnings={len(result['warnings'])}")
+        for warning in result["warnings"]:
+            self.language_warnings.add((warning["number"], warning["code"]))
+            emit("[LOCAL_LANGUAGE_WARNING] " + " ".join(f"{k}={v}" for k, v in warning.items()))
+        for number, code in result["rejected"].items():
+            self._language_draft(inspected, number)
+            inspected["accepted"].pop(number)
+            inspected["diagnostics"].append({"number": number, "error": code})
+            inspected["ok"] = False
+            inspected["error"] = inspected["error"] or code
+        return result["warnings"]
 
     def run(self, execute, emit=print, *, review=None):
         """Commit whole Planner blocks; repair only missing, unverified rows.
@@ -420,12 +463,14 @@ class ListSession:
             short = self.feedback.get(start, {}).get("error") == "SEGMENT_WORD_COUNT_TOO_LOW"
             single_repair = short or self.feedback.get(start, {}).get("error") in {
                 "SEGMENT_NEAR_DUPLICATE", "SEGMENT_SEMANTIC_DUPLICATE", "SEGMENT_SEMANTIC_OFF_TOPIC",
+                "SEGMENT_MIXED_SCRIPT", "SEGMENT_LANGUAGE_ERROR",
             }
             if not single_repair:
                 for i in range(start + 1, min(start + self.chunk_size, block_end + 1)):
                     if (i in self.staged or self.item_attempts.get(i, 0) >= MAX_ATTEMPTS_PER_ITEM
                             or self.feedback.get(i, {}).get("error") in {"SEGMENT_WORD_COUNT_TOO_LOW", "SEGMENT_NEAR_DUPLICATE",
-                                                                    "SEGMENT_SEMANTIC_DUPLICATE", "SEGMENT_SEMANTIC_OFF_TOPIC"}):
+                                                                    "SEGMENT_SEMANTIC_DUPLICATE", "SEGMENT_SEMANTIC_OFF_TOPIC",
+                                                                    "SEGMENT_MIXED_SCRIPT", "SEGMENT_LANGUAGE_ERROR"}):
                         break
                     end = i
             omit_draft = False
@@ -490,6 +535,7 @@ class ListSession:
             )
             emit("[LOCAL_LAYOUT] " + " ".join(f"{k}={v}" for k, v in layout.items()))
             self.layout_feedback = dict(layout) if inspected["error"] in _LAYOUT_ERRORS else {}
+            language_warnings = self._screen_language(inspected, emit) if inspected["accepted"] else []
             if inspected["accepted"]:
                 previous = {i: line for i, line in enumerate(self.lines, 1)}
                 previous.update({i: row["line"] for i, row in self.staged.items()})
@@ -510,6 +556,7 @@ class ListSession:
                 if quality["rejected"]:
                     inspected["ok"] = False
                     inspected["error"] = inspected["error"] or "SEGMENT_NEAR_DUPLICATE"
+                quality["warnings"].extend(language_warnings)
                 self._review_candidate(inspected, previous, quality, section, block_start, review, emit)
             if not inspected["ok"]:
                 self.last_rejected = None
